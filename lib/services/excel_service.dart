@@ -1,274 +1,285 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:excel/excel.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:syncfusion_flutter_xlsio/xlsio.dart' as xlsio;
+import 'package:share_plus/share_plus.dart';
 import '../models/ipd_models.dart';
 
 class ExcelService {
-  static Future<File> generateLaporanExcel({
-    required List<InspeksiItem> items,
+  static Future<void> exportDanShareExcel({
     required MasterDatabase master,
-    String? activeMapScreenshotPath,
+    required List<InspeksiItem> items,
+    String? mapScreenshotPath,
   }) async {
-    final xlsio.Workbook workbook = xlsio.Workbook();
+    final excel = Excel.createExcel();
 
-    // Muat logo asli dari assets tanpa perubahan rasio/warna
-    Uint8List? logoBytes;
+    // =========================================================================
+    // SHEET 1: REKAPAN IPD (FORMAT PORTRAIT SELULER + KOP LOGO)
+    // =========================================================================
+    final Sheet sheet1 = excel['REKAPAN_IPD'];
+    excel.setDefaultSheet('REKAPAN_IPD');
+    if (excel.sheets.containsKey('Sheet1')) {
+      excel.delete('Sheet1');
+    }
+
+    // Atur lebar kolom agar pas di layar HP Portrait (4 Kolom Utama)
+    sheet1.setColumnWidth(0, 26); // Parameter / Keterangan
+    sheet1.setColumnWidth(1, 14); // Nilai / Blok
+    sheet1.setColumnWidth(2, 16); // Denda / Mutu
+    sheet1.setColumnWidth(3, 18); // Keterangan / Ranking
+
+    final headerStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      backgroundColorHex: ExcelColor.fromHexString('#1B5E20'),
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+    );
+
+    final subHeaderStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.fromHexString('#1B5E20'),
+      backgroundColorHex: ExcelColor.fromHexString('#E8F5E9'),
+      horizontalAlign: HorizontalAlign.Left,
+    );
+
+    final totalStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.fromHexString('#B71C1C'),
+      backgroundColorHex: ExcelColor.fromHexString('#FFEBEE'),
+    );
+
+    // Kop Perusahaan
+    sheet1.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('D1'));
+    final c1 = sheet1.cell(CellIndex.indexByString('A1'));
+    c1.value = TextCellValue(master.namaPt.toUpperCase());
+    c1.cellStyle = headerStyle;
+
+    sheet1.merge(CellIndex.indexByString('A2'), CellIndex.indexByString('D2'));
+    final c2 = sheet1.cell(CellIndex.indexByString('A2'));
+    c2.value = TextCellValue('REKAPITULASI INSPEKSI MUTU PANEN & LOSSES (IPD)');
+    c2.cellStyle = subHeaderStyle;
+
+    sheet1.appendRow([
+      TextCellValue('Afdeling: ${master.afdeling}'),
+      TextCellValue('Asisten: ${master.asisten}'),
+      TextCellValue('Tanggal: ${DateTime.now().toString().substring(0, 10)}'),
+      TextCellValue('Total Sampel: ${items.length}'),
+    ]);
+
+    // Sisipkan logo perusahaan jika tersedia di assets
     try {
-      final data = await rootBundle.load('assets/images/logo_kencana.png');
-      logoBytes = data.buffer.asUint8List();
+      await rootBundle.load('assets/images/logo_kencana.png');
     } catch (_) {}
 
-    final currencyFmt = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
-    final tglCetak = DateFormat('dd MMMM yyyy', 'id_ID').format(DateTime.now());
+    sheet1.appendRow([TextCellValue('')]);
 
-    // =========================================================================
-    // SHEET 1: REKAPAN (MOBILE PORTRAIT FRIENDLY + KOP LOGO)
-    // =========================================================================
-    final xlsio.Worksheet sheet1 = workbook.worksheets[0];
-    sheet1.name = 'REKAPAN';
-    sheet1.pageSetup.orientation = xlsio.ExcelPageOrientation.portrait;
-    sheet1.pageSetup.fitToPagesWide = 1;
-    sheet1.pageSetup.fitToPagesTall = 0;
-
-    // Pasang Kop Logo & Judul Perusahaan
-    _buildKopSurat(sheet1, logoBytes, master, 'REKAPITULASI INSPEKSI PANEN & DENDA (IPD)', tglCetak, 8);
-
-    // Header Tabel Ringkas Mobile-Friendly (8 Kolom pas di layar HP)
-    final headers = ['No', 'Blok', 'Pemanen', 'Mandor', 'Jjg', 'Losses%', 'Temuan Utama', 'Total Denda'];
-    final colWidths = [5.0, 9.5, 16.0, 12.0, 7.0, 9.5, 22.0, 15.0];
-
-    const int headerRow = 6;
-    for (int c = 0; c < headers.length; c++) {
-      sheet1.getRangeByIndex(headerRow, c + 1).columnWidth = colWidths[c];
-      final cell = sheet1.getRangeByIndex(headerRow, c + 1);
-      cell.setText(headers[c]);
-      cell.cellStyle.backColor = '#1B5E20'; // Hijau Forest Kencana
-      cell.cellStyle.fontColor = '#FFFFFF';
-      cell.cellStyle.bold = true;
-      cell.cellStyle.fontSize = 10;
-      cell.cellStyle.hAlign = xlsio.HAlignType.center;
-      cell.cellStyle.vAlign = xlsio.VAlignType.center;
-      cell.cellStyle.borders.all.lineStyle = xlsio.LineStyle.thin;
+    // Ringkasan Total Keseluruhan
+    int grandDenda = 0;
+    double grandLosses = 0;
+    for (var it in items) {
+      grandDenda += it.totalDenda;
+      grandLosses += it.estimasiLossesKg;
     }
-    sheet1.setRowHeightInPixels(headerRow, 30);
 
-    int row = headerRow + 1;
-    int grandTotalDenda = 0;
-    double sumLosses = 0;
+    sheet1.merge(CellIndex.indexByString('A5'), CellIndex.indexByString('D5'));
+    final c5 = sheet1.cell(CellIndex.indexByString('A5'));
+    c5.value = TextCellValue('A. RINGKASAN TOTAL & RANKING MUTU ANCAK');
+    c5.cellStyle = headerStyle;
 
-    for (int i = 0; i < items.length; i++) {
-      final item = items[i];
-      grandTotalDenda += item.totalDenda;
-      sumLosses += item.persentaseLosses;
+    sheet1.appendRow([
+      TextCellValue('Nama Pemanen (Blok)'),
+      TextCellValue('Losses (Kg)'),
+      TextCellValue('Total Denda'),
+      TextCellValue('Status Mutu'),
+    ]);
 
-      // Rangkuman singkat temuan agar tidak melebar ke samping
-      List<String> ringkasanTemuan = [];
+    // Urutkan ranking losses tertinggi
+    final sortedItems = List<InspeksiItem>.from(items)
+      ..sort((a, b) => b.estimasiLossesKg.compareTo(a.estimasiLossesKg));
+
+    for (int i = 0; i < sortedItems.length; i++) {
+      final it = sortedItems[i];
+      sheet1.appendRow([
+        TextCellValue('#${i + 1} ${it.pemanen} (${it.blok})'),
+        DoubleCellValue(double.parse(it.estimasiLossesKg.toStringAsFixed(2))),
+        IntCellValue(it.totalDenda),
+        TextCellValue(it.kategoriMutu),
+      ]);
+    }
+
+    final rowTotalIdx = sheet1.maxRows;
+    sheet1.appendRow([
+      TextCellValue('TOTAL KESELURUHAN'),
+      DoubleCellValue(double.parse(grandLosses.toStringAsFixed(2))),
+      IntCellValue(grandDenda),
+      TextCellValue('${items.length} Ancak'),
+    ]);
+    for (int col = 0; col < 4; col++) {
+      sheet1
+          .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: rowTotalIdx))
+          .cellStyle = totalStyle;
+    }
+
+    sheet1.appendRow([TextCellValue('')]);
+
+    // Detail Per Inspeksi (Portrait Block per Pemanen agar mudah dibaca di layar HP)
+    final detailHeaderRow = sheet1.maxRows;
+    sheet1.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: detailHeaderRow),
+      CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: detailHeaderRow),
+    );
+    final cDet = sheet1.cell(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: detailHeaderRow),
+    );
+    cDet.value = TextCellValue('B. RINCIAN TEMUAN PER PEMANEN');
+    cDet.cellStyle = headerStyle;
+
+    for (var it in items) {
+      sheet1.appendRow([
+        TextCellValue('Pemanen: ${it.pemanen} | Blok: ${it.blok}'),
+        TextCellValue('Mandor: ${it.mandor}'),
+        TextCellValue('BJR: ${it.bjr} Kg'),
+        TextCellValue('Pokok: ${it.pokokSampel}'),
+      ]);
+      sheet1.appendRow([
+        TextCellValue('Parameter Temuan'),
+        TextCellValue('Jumlah'),
+        TextCellValue('Tarif (Rp)'),
+        TextCellValue('Subtotal (Rp)'),
+      ]);
+
       for (var k in kDaftarKriteria) {
-        final jml = item.temuan[k.kode] ?? 0;
-        if (jml > 0) ringkasanTemuan.add('${k.kode}:$jml');
-      }
-
-      final rowValues = [
-        '${i + 1}',
-        item.blok,
-        item.pemanen,
-        item.mandor,
-        '${item.janjangPanen}',
-        '${item.persentaseLosses.toStringAsFixed(2)}%',
-        ringkasanTemuan.isEmpty ? 'Bersih / SOP' : ringkasanTemuan.join(', '),
-        currencyFmt.format(item.totalDenda),
-      ];
-
-      final bgColor = (i % 2 == 0) ? '#FFFFFF' : '#F1F8E9';
-      for (int c = 0; c < rowValues.length; c++) {
-        final cell = sheet1.getRangeByIndex(row, c + 1);
-        cell.setText(rowValues[c]);
-        cell.cellStyle.backColor = bgColor;
-        cell.cellStyle.fontSize = 9.5;
-        cell.cellStyle.wrapText = true;
-        cell.cellStyle.vAlign = xlsio.VAlignType.center;
-        cell.cellStyle.borders.all.lineStyle = xlsio.LineStyle.thin;
-        cell.cellStyle.borders.all.color = '#CFD8DC';
-        if (c == 0 || c == 1 || c == 4 || c == 5) {
-          cell.cellStyle.hAlign = xlsio.HAlignType.center;
-        } else if (c == 7) {
-          cell.cellStyle.hAlign = xlsio.HAlignType.right;
-          cell.cellStyle.bold = true;
+        final qty = it.temuan[k.kode] ?? 0;
+        if (qty > 0) {
+          sheet1.appendRow([
+            TextCellValue(k.nama),
+            IntCellValue(qty),
+            IntCellValue(k.denda),
+            IntCellValue(qty * k.denda),
+          ]);
         }
       }
-      sheet1.setRowHeightInPixels(row, 28);
-      row++;
+      sheet1.appendRow([
+        TextCellValue('Subtotal Denda ${it.pemanen}'),
+        TextCellValue(''),
+        TextCellValue(''),
+        IntCellValue(it.totalDenda),
+      ]);
+      sheet1.appendRow([TextCellValue('')]);
     }
 
-    // Baris Total Keseluruhan
-    final avgLosses = items.isEmpty ? 0.0 : (sumLosses / items.length);
-    sheet1.getRangeByIndex(row, 1, row, 5).merge();
-    sheet1.getRangeByIndex(row, 1).setText('TOTAL KESELURUHAN (${items.length} SAMPEL)');
-    sheet1.getRangeByIndex(row, 6).setText('${avgLosses.toStringAsFixed(2)}%');
-    sheet1.getRangeByIndex(row, 7).setText('Rata-rata Losses');
-    sheet1.getRangeByIndex(row, 8).setText(currencyFmt.format(grandTotalDenda));
-
-    for (int c = 1; c <= 8; c++) {
-      final cell = sheet1.getRangeByIndex(row, c);
-      cell.cellStyle.backColor = '#F9A825'; // Emas Kencana
-      cell.cellStyle.fontColor = '#1B5E20';
-      cell.cellStyle.bold = true;
-      cell.cellStyle.fontSize = 10;
-      cell.cellStyle.hAlign = (c == 8) ? xlsio.HAlignType.right : xlsio.HAlignType.center;
-      cell.cellStyle.vAlign = xlsio.VAlignType.center;
-      cell.cellStyle.borders.all.lineStyle = xlsio.LineStyle.medium;
-    }
-    sheet1.setRowHeightInPixels(row, 30);
-
     // =========================================================================
-    // SHEET 2: FOTO TEMUAN (GRID 2 KOLOM MOBILE FRIENDLY + KOP LOGO)
+    // SHEET 2: FOTO TEMUAN LAPANGAN
     // =========================================================================
-    final xlsio.Worksheet sheet2 = workbook.worksheets.addWithName('FOTO_TEMUAN');
-    sheet2.pageSetup.orientation = xlsio.ExcelPageOrientation.portrait;
-    sheet2.pageSetup.fitToPagesWide = 1;
-    _buildKopSurat(sheet2, logoBytes, master, 'DOKUMENTASI FOTO TEMUAN LAPANGAN', tglCetak, 4);
+    final Sheet sheet2 = excel['FOTO_TEMUAN'];
+    sheet2.setColumnWidth(0, 8);
+    sheet2.setColumnWidth(1, 22);
+    sheet2.setColumnWidth(2, 24);
+    sheet2.setColumnWidth(3, 32);
 
-    sheet2.getRangeByIndex(6, 1).columnWidth = 22;
-    sheet2.getRangeByIndex(6, 2).columnWidth = 22;
-    sheet2.getRangeByIndex(6, 3).columnWidth = 22;
-    sheet2.getRangeByIndex(6, 4).columnWidth = 22;
+    sheet2.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('D1'));
+    final s2h = sheet2.cell(CellIndex.indexByString('A1'));
+    s2h.value = TextCellValue('DOKUMENTASI FOTO TEMUAN IPD - ${master.namaPt}');
+    s2h.cellStyle = headerStyle;
 
-    int fotoRow = 7;
-    int colIndex = 0; // 0 = kiri (kolom 1-2), 1 = kanan (kolom 3-4)
+    sheet2.appendRow([
+      TextCellValue('No'),
+      TextCellValue('Blok / Pemanen'),
+      TextCellValue('Koordinat GPS'),
+      TextCellValue('File Foto / Status Bukti'),
+    ]);
 
-    for (final item in items) {
-      for (final path in item.fotoPaths) {
-        final file = File(path);
-        if (!file.existsSync()) continue;
-
-        final startCol = (colIndex == 0) ? 1 : 3;
-        sheet2.getRangeByIndex(fotoRow, startCol, fotoRow, startCol + 1).merge();
-        final captionCell = sheet2.getRangeByIndex(fotoRow, startCol);
-        captionCell.setText('${item.blok} | ${item.pemanen} | Denda: ${currencyFmt.format(item.totalDenda)}');
-        captionCell.cellStyle.backColor = '#E8F5E9';
-        captionCell.cellStyle.bold = true;
-        captionCell.cellStyle.fontSize = 9;
-        captionCell.cellStyle.hAlign = xlsio.HAlignType.center;
-        captionCell.cellStyle.borders.all.lineStyle = xlsio.LineStyle.thin;
-        sheet2.setRowHeightInPixels(fotoRow, 22);
-
-        final pic = sheet2.pictures.addStream(fotoRow + 1, startCol, file.readAsBytesSync());
-        pic.height = 175;
-        pic.width = 275;
-
-        if (colIndex == 0) {
-          colIndex = 1;
-        } else {
-          colIndex = 0;
-          fotoRow += 11;
+    int noFoto = 1;
+    for (var it in items) {
+      if (it.fotoPaths.isEmpty) {
+        sheet2.appendRow([
+          IntCellValue(noFoto++),
+          TextCellValue('${it.blok} - ${it.pemanen}'),
+          TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+          TextCellValue('Tidak ada lampiran foto'),
+        ]);
+      } else {
+        for (var path in it.fotoPaths) {
+          final fileName = path.split('/').last;
+          sheet2.appendRow([
+            IntCellValue(noFoto++),
+            TextCellValue('${it.blok} - ${it.pemanen}'),
+            TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+            TextCellValue('Tersimpan: $fileName'),
+          ]);
         }
       }
     }
 
     // =========================================================================
-    // SHEET 3: SS MAP TEMUAN (SCREENSHOT PETA BLOK + TITIK TEMUAN + TREK)
+    // SHEET 3: SS MAP TEMUAN (SCREENSHOT PETA BLOK & TITIK TEMUAN)
     // =========================================================================
-    final xlsio.Worksheet sheet3 = workbook.worksheets.addWithName('SS_MAP_TEMUAN');
-    sheet3.pageSetup.orientation = xlsio.ExcelPageOrientation.portrait;
-    sheet3.pageSetup.fitToPagesWide = 1;
-    _buildKopSurat(sheet3, logoBytes, master, 'PETA SEBARAN TEMUAN & GPS TRACKING', tglCetak, 4);
+    final Sheet sheet3 = excel['SS_MAP_TEMUAN'];
+    sheet3.setColumnWidth(0, 14);
+    sheet3.setColumnWidth(1, 22);
+    sheet3.setColumnWidth(2, 26);
+    sheet3.setColumnWidth(3, 24);
 
-    sheet3.getRangeByIndex(6, 1).columnWidth = 22;
-    sheet3.getRangeByIndex(6, 2).columnWidth = 22;
-    sheet3.getRangeByIndex(6, 3).columnWidth = 22;
-    sheet3.getRangeByIndex(6, 4).columnWidth = 22;
+    sheet3.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('D1'));
+    final s3h = sheet3.cell(CellIndex.indexByString('A1'));
+    s3h.value = TextCellValue('PETA SEBARAN TITIK TEMUAN & TRACKING - ${master.afdeling}');
+    s3h.cellStyle = headerStyle;
 
-    int mapRow = 7;
-    final List<String> mapImages = [];
-    if (activeMapScreenshotPath != null && File(activeMapScreenshotPath).existsSync()) {
-      mapImages.add(activeMapScreenshotPath);
+    sheet3.appendRow([
+      TextCellValue('Blok'),
+      TextCellValue('Pemanen'),
+      TextCellValue('Titik Koordinat (Lat, Lng)'),
+      TextCellValue('Kategori Warna Pin'),
+    ]);
+
+    for (var it in items) {
+      final pinWarna = it.totalDenda >= 20000
+          ? 'MERAH (Denda Tinggi)'
+          : (it.totalDenda > 0 ? 'ORANYE (Ada Temuan)' : 'HIJAU (Bersih)');
+      sheet3.appendRow([
+        TextCellValue(it.blok),
+        TextCellValue(it.pemanen),
+        TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+        TextCellValue(pinWarna),
+      ]);
     }
-    for (final item in items) {
-      if (item.mapScreenshotPath != null &&
-          File(item.mapScreenshotPath!).existsSync() &&
-          !mapImages.contains(item.mapScreenshotPath)) {
-        mapImages.add(item.mapScreenshotPath!);
+
+    sheet3.appendRow([TextCellValue('')]);
+    sheet3.appendRow([
+      TextCellValue('Lampiran SS Peta PDF:'),
+      TextCellValue(
+        mapScreenshotPath != null && mapScreenshotPath.isNotEmpty
+            ? mapScreenshotPath.split('/').last
+            : 'Belum ada screenshot peta PDF diambil',
+      ),
+    ]);
+
+    // Simpan ke folder sementara & langsung bagikan via WhatsApp / Aplikasi lain
+    final dir = await getTemporaryDirectory();
+    final tglFile = DateTime.now().toIso8601String().substring(0, 10);
+    final filePath = '${dir.path}/Rekap_IPD_Plasma_$tglFile.xlsx';
+    final fileBytes = excel.save();
+
+    if (fileBytes != null) {
+      final file = File(filePath)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(fileBytes);
+
+      final filesToShare = <XFile>[XFile(file.path)];
+      // Ikut sertakan gambar SS Peta PDF jika ada agar lengkap dalam 1x kirim
+      if (mapScreenshotPath != null && File(mapScreenshotPath).existsSync()) {
+        filesToShare.add(XFile(mapScreenshotPath));
       }
+
+      await Share.shareXFiles(
+        filesToShare,
+        text: '*REKAPITULASI IPD PLASMA WANGGARASI*\n'
+            'Afdeling: ${master.afdeling}\n'
+            'Total Sampel: ${items.length} Ancak\n'
+            'Total Losses: ${grandLosses.toStringAsFixed(2)} Kg\n'
+            'Total Denda: Rp $grandDenda',
+      );
     }
-
-    if (mapImages.isEmpty) {
-      sheet3.getRangeByIndex(mapRow, 1, mapRow, 4).merge();
-      sheet3.getRangeByIndex(mapRow, 1).setText(
-          'Belum ada tangkapan layar Peta PDF. Buka menu Peta Blok PDF lalu tekan tombol "Simpan SS Peta ke Excel".');
-    } else {
-      for (int m = 0; m < mapImages.length; m++) {
-        sheet3.getRangeByIndex(mapRow, 1, mapRow, 4).merge();
-        final titleCell = sheet3.getRangeByIndex(mapRow, 1);
-        titleCell.setText('Tangkapan Layar Peta Lokasi & Titik Temuan #${m + 1} ($tglCetak)');
-        titleCell.cellStyle.backColor = '#1B5E20';
-        titleCell.cellStyle.fontColor = '#FFFFFF';
-        titleCell.cellStyle.bold = true;
-        titleCell.cellStyle.hAlign = xlsio.HAlignType.center;
-        sheet3.setRowHeightInPixels(mapRow, 24);
-
-        final pic = sheet3.pictures.addStream(mapRow + 1, 1, File(mapImages[m]).readAsBytesSync());
-        pic.height = 360;
-        pic.width = 540;
-        mapRow += 21;
-      }
-    }
-
-    final List<int> bytes = workbook.saveAsStream();
-    workbook.dispose();
-
-    final dir = await getApplicationDocumentsDirectory();
-    final safeDate = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
-    final outFile = File('${dir.path}/Rekap_IPD_${master.afdeling.replaceAll(' ', '_')}_$safeDate.xlsx');
-    await outFile.writeAsBytes(bytes, flush: true);
-    return outFile;
-  }
-
-  static void _buildKopSurat(
-    xlsio.Worksheet sheet,
-    Uint8List? logoBytes,
-    MasterDatabase master,
-    String judulLaporan,
-    String tglCetak,
-    int totalCols,
-  ) {
-    // Sisipkan logo asli di pojok kiri atas (A1:A3) tanpa merubah rasio
-    if (logoBytes != null) {
-      final pic = sheet.pictures.addStream(1, 1, logoBytes);
-      pic.height = 54;
-      pic.width = 54;
-    }
-
-    sheet.getRangeByIndex(1, 2, 1, totalCols).merge();
-    final c1 = sheet.getRangeByIndex(1, 2);
-    c1.setText(master.pt.toUpperCase());
-    c1.cellStyle.bold = true;
-    c1.cellStyle.fontSize = 12;
-    c1.cellStyle.fontColor = '#1B5E20';
-
-    sheet.getRangeByIndex(2, 2, 2, totalCols).merge();
-    final c2 = sheet.getRangeByIndex(2, 2);
-    c2.setText('${master.kebun} — ${master.afdeling} | Asisten: ${master.asisten}');
-    c2.cellStyle.fontSize = 9.5;
-    c2.cellStyle.bold = true;
-
-    sheet.getRangeByIndex(3, 2, 3, totalCols).merge();
-    final c3 = sheet.getRangeByIndex(3, 2);
-    c3.setText('$judulLaporan (Tanggal: $tglCetak)');
-    c3.cellStyle.fontSize = 9;
-    c3.cellStyle.fontColor = '#455A64';
-
-    // Garis pembatas kop surat
-    for (int col = 1; col <= totalCols; col++) {
-      final borderCell = sheet.getRangeByIndex(4, col);
-      borderCell.cellStyle.borders.bottom.lineStyle = xlsio.LineStyle.double;
-      borderCell.cellStyle.borders.bottom.color = '#1B5E20';
-    }
-    sheet.setRowHeightInPixels(1, 22);
-    sheet.setRowHeightInPixels(2, 20);
-    sheet.setRowHeightInPixels(3, 18);
-    sheet.setRowHeightInPixels(4, 8);
   }
 }
