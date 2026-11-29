@@ -4,13 +4,10 @@ import 'screens/home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // Kunci orientasi layar ke Portrait agar nyaman dipakai di lapangan
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
-
   runApp(const IpdPlasmaApp());
 }
 
@@ -25,7 +22,7 @@ class IpdPlasmaApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1B5E20), // Hijau Sawit Kencana Agri
+          seedColor: const Color(0xFF1B5E20),
           primary: const Color(0xFF1B5E20),
           secondary: const Color(0xFF388E3C),
           surface: const Color(0xFFF5F7F5),
@@ -43,7 +40,7 @@ class IpdPlasmaApp extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
@@ -51,7 +48,6 @@ class IpdPlasmaApp extends StatelessWidget {
           fillColor: Colors.white,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Colors.grey),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -61,11 +57,11 @@ class IpdPlasmaApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             borderSide: const BorderSide(color: Color(0xFF1B5E20), width: 2),
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
       ),
-      // Tanpa 'const' agar tidak error jika HomeScreen punya parameter dinamis
-      home: HomeScreen(),
+      home: const HomeScreen(),
     );
   }
 }
