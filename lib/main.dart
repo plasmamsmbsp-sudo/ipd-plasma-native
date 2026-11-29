@@ -61,7 +61,7 @@ class IpdPlasmaApp extends StatelessWidget {
               const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
       ),
-      home: const HomeScreen(),
+      home: HomeScreen(),
     );
   }
 }
