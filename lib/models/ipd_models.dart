@@ -1,282 +1,159 @@
 import 'dart:convert';
 
+class KriteriaIpd {
+  final String kode;
+  final String nama;
+  final String satuan;
+  final int denda;
+  final bool isLosses;
+
+  const KriteriaIpd({
+    required this.kode,
+    required this.nama,
+    required this.satuan,
+    required this.denda,
+    this.isLosses = false,
+  });
+}
+
+const List<KriteriaIpd> kDaftarKriteria = [
+  KriteriaIpd(kode: 'brondolan', nama: 'Berondolan Tidak Dikutip', satuan: 'Butir', denda: 200, isLosses: true),
+  KriteriaIpd(kode: 'buah_mentah', nama: 'Buah Mentah Dipanen', satuan: 'Janjang', denda: 10000),
+  KriteriaIpd(kode: 'buah_tinggal_pokok', nama: 'Buah Matang Tidak Dipanen', satuan: 'Janjang', denda: 10000, isLosses: true),
+  KriteriaIpd(kode: 'buah_tinggal_piringan', nama: 'Buah Tinggal di Piringan/Pasar Pikul', satuan: 'Janjang', denda: 10000, isLosses: true),
+  KriteriaIpd(kode: 'buah_peram', nama: 'Buah Mentah Diperam/Disembunyikan', satuan: 'Janjang', denda: 10000),
+  KriteriaIpd(kode: 'tangkai_panjang', nama: 'Tangkai Panjang (> 3 cm)', satuan: 'Janjang', denda: 500),
+  KriteriaIpd(kode: 'pelepah_tidak_susun', nama: 'Pelepah Tidak Dipotong / Susun', satuan: 'Pokok', denda: 2000),
+  KriteriaIpd(kode: 'over_pruning', nama: 'Over Pruning (Songgo Kurang)', satuan: 'Pokok', denda: 5000),
+  KriteriaIpd(kode: 'pelepah_sengkleh', nama: 'Pelepah Sengkleh Tidak Diturunkan', satuan: 'Pelepah', denda: 5000),
+  KriteriaIpd(kode: 'tph_kotor', nama: 'TPH Kotor / Tanpa Alas & Nomor', satuan: 'TPH', denda: 1000),
+];
+
+class MasterDatabase {
+  String namaPt;
+  String afdeling;
+  String asisten;
+  String sheetUrl;
+  List<String> daftarBlok;
+  List<String> daftarPemanen;
+  List<String> daftarMandor;
+
+  MasterDatabase({
+    this.namaPt = 'PT KENCANA AGRI - PLASMA WANGGARASI',
+    this.afdeling = 'AFDELING BSP (PT. STN)',
+    this.asisten = 'Bro Sukri',
+    this.sheetUrl = '',
+    List<String>? daftarBlok,
+    List<String>? daftarPemanen,
+    List<String>? daftarMandor,
+  })  : daftarBlok = daftarBlok ?? ['A01', 'A02', 'B01', 'B02'],
+        daftarPemanen = daftarPemanen ?? ['Pemanen 1', 'Pemanen 2'],
+        daftarMandor = daftarMandor ?? ['Mandor 1'];
+
+  Map<String, dynamic> toJson() => {
+        'namaPt': namaPt,
+        'afdeling': afdeling,
+        'asisten': asisten,
+        'sheetUrl': sheetUrl,
+        'daftarBlok': daftarBlok,
+        'daftarPemanen': daftarPemanen,
+        'daftarMandor': daftarMandor,
+      };
+
+  factory MasterDatabase.fromJson(Map<String, dynamic> json) => MasterDatabase(
+        namaPt: json['namaPt'] ?? 'PT KENCANA AGRI - PLASMA WANGGARASI',
+        afdeling: json['afdeling'] ?? 'AFDELING BSP (PT. STN)',
+        asisten: json['asisten'] ?? 'Bro Sukri',
+        sheetUrl: json['sheetUrl'] ?? '',
+        daftarBlok: List<String>.from(json['daftarBlok'] ?? ['A01']),
+        daftarPemanen: List<String>.from(json['daftarPemanen'] ?? ['Pemanen 1']),
+        daftarMandor: List<String>.from(json['daftarMandor'] ?? ['Mandor 1']),
+      );
+
+  String exportString() => base64Encode(utf8.encode(jsonEncode(toJson())));
+
+  static MasterDatabase importString(String raw) {
+    final clean = raw.trim().replaceAll('MASTER_IPD:', '').trim();
+    final decoded = utf8.decode(base64Decode(clean));
+    return MasterDatabase.fromJson(jsonDecode(decoded));
+  }
+}
+
 class InspeksiItem {
   final String id;
   final String tanggal;
-  final String waktu;
-  final String pt;
-  final String kebun;
-  final String afdeling;
-  final String asisten;
   final String blok;
-  final double bjr;
-  final String mandor;
   final String pemanen;
-  final String nikPemanen;
-  final int jumlahPokokSampel;
-  final int janjangPanen;
-
-  // 10 Parameter Mutu & Losses Panen
-  final int brondolanTidakDikutip;
-  final int buahMentah;
-  final int buahMengkal;
-  final int tandanKosong;
-  final int buahTinggal;
-  final int tangkaiPanjang;
-  final int pelepahSengkleh;
-  final int pelepahTidakDisusun;
-  final int tidakBeriNomor;
-  final int tphTidakBersih;
-
-  // GPS, Foto & Screenshot Peta
-  final double? lat;
-  final double? lng;
+  final String mandor;
+  final int pokokSampel;
+  final double bjr;
+  final double lat;
+  final double lng;
+  final Map<String, int> temuan;
   final List<String> fotoPaths;
-  final String? mapScreenshotPath;
-  final String catatan;
 
   InspeksiItem({
     required this.id,
     required this.tanggal,
-    required this.waktu,
-    this.pt = 'PT Kencana Agri (PT. STN)',
-    this.kebun = 'Kebun Plasma Wanggarasi',
-    this.afdeling = 'Afdeling Plasma BSP',
-    this.asisten = 'Sukri',
     required this.blok,
-    required this.bjr,
-    required this.mandor,
     required this.pemanen,
-    this.nikPemanen = '-',
-    this.jumlahPokokSampel = 0,
-    int? janjangPanen,
-    int? jumlahTandanPanen,
-    this.brondolanTidakDikutip = 0,
-    this.buahMentah = 0,
-    this.buahMengkal = 0,
-    this.tandanKosong = 0,
-    this.buahTinggal = 0,
-    this.tangkaiPanjang = 0,
-    this.pelepahSengkleh = 0,
-    this.pelepahTidakDisusun = 0,
-    this.tidakBeriNomor = 0,
-    this.tphTidakBersih = 0,
-    this.lat,
-    this.lng,
-    this.fotoPaths = const [],
-    this.mapScreenshotPath,
-    this.catatan = '',
-  }) : janjangPanen = janjangPanen ?? jumlahTandanPanen ?? 0;
+    required this.mandor,
+    required this.pokokSampel,
+    required this.bjr,
+    required this.lat,
+    required this.lng,
+    required this.temuan,
+    required this.fotoPaths,
+  });
 
-  // Alias agar tetap kompatibel jika file lain memanggil jumlahTandanPanen
-  int get jumlahTandanPanen => janjangPanen;
-
-  // Berat brondolan tertinggal (1 butir = 12 gram = 0.012 kg)
-  double get beratBrondolanKg => brondolanTidakDikutip * 0.012;
-
-  // Berat buah tinggal (janjang x BJR)
-  double get beratBuahTinggalKg => buahTinggal * bjr;
-
-  // Total berat produksi sampel (kg)
-  double get totalBeratProduksiKg {
-    final base = janjangPanen * bjr;
-    return base > 0 ? base : bjr;
-  }
-
-  // Persentase Losses (%) otomatis
-  double get persentaseLosses {
-    final totalLossKg = beratBrondolanKg + beratBuahTinggalKg;
-    return (totalLossKg / totalBeratProduksiKg) * 100.0;
-  }
-
-  // Kategori Warna Pin Peta
-  String get tingkatRisiko {
-    if (persentaseLosses >= 3.0 || totalDenda >= 100000) return 'MERAH';
-    if (persentaseLosses >= 1.5 || totalDenda >= 50000) return 'ORANYE';
-    return 'KUNING';
-  }
-
-  // Kalkulasi Total Denda SOP Panen (Rp)
   int get totalDenda {
-    int denda = 0;
-    denda += brondolanTidakDikutip * 500;
-    denda += buahMentah * 25000;
-    denda += buahMengkal * 15000;
-    denda += tandanKosong * 10000;
-    denda += buahTinggal * 20000;
-    denda += tangkaiPanjang * 5000;
-    denda += pelepahSengkleh * 5000;
-    denda += pelepahTidakDisusun * 5000;
-    denda += tidakBeriNomor * 2000;
-    denda += tphTidakBersih * 10000;
-    return denda;
+    int total = 0;
+    for (var k in kDaftarKriteria) {
+      total += (temuan[k.kode] ?? 0) * k.denda;
+    }
+    return total;
+  }
+
+  double get estimasiLossesKg {
+    final brondolan = (temuan['brondolan'] ?? 0) * 0.015; // ~15 gr/butir
+    final janjangTinggal = ((temuan['buah_tinggal_pokok'] ?? 0) +
+            (temuan['buah_tinggal_piringan'] ?? 0)) *
+        bjr;
+    return brondolan + janjangTinggal;
+  }
+
+  String get kategoriMutu {
+    if (totalDenda == 0 && estimasiLossesKg == 0) return 'SANGAT BAIK';
+    if (totalDenda <= 10000) return 'BAIK';
+    if (totalDenda <= 30000) return 'PERLU PEMBINAAN';
+    return 'KRITIS / SP';
   }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'tanggal': tanggal,
-        'waktu': waktu,
-        'pt': pt,
-        'kebun': kebun,
-        'afdeling': afdeling,
-        'asisten': asisten,
         'blok': blok,
-        'bjr': bjr,
-        'mandor': mandor,
         'pemanen': pemanen,
-        'nikPemanen': nikPemanen,
-        'jumlahPokokSampel': jumlahPokokSampel,
-        'janjangPanen': janjangPanen,
-        'brondolanTidakDikutip': brondolanTidakDikutip,
-        'buahMentah': buahMentah,
-        'buahMengkal': buahMengkal,
-        'tandanKosong': tandanKosong,
-        'buahTinggal': buahTinggal,
-        'tangkaiPanjang': tangkaiPanjang,
-        'pelepahSengkleh': pelepahSengkleh,
-        'pelepahTidakDisusun': pelepahTidakDisusun,
-        'tidakBeriNomor': tidakBeriNomor,
-        'tphTidakBersih': tphTidakBersih,
+        'mandor': mandor,
+        'pokokSampel': pokokSampel,
+        'bjr': bjr,
         'lat': lat,
         'lng': lng,
+        'temuan': temuan,
         'fotoPaths': fotoPaths,
-        'mapScreenshotPath': mapScreenshotPath,
-        'catatan': catatan,
       };
 
-  factory InspeksiItem.fromJson(Map<String, dynamic> map) => InspeksiItem(
-        id: map['id']?.toString() ?? '',
-        tanggal: map['tanggal']?.toString() ?? '',
-        waktu: map['waktu']?.toString() ?? '',
-        pt: map['pt']?.toString() ?? 'PT Kencana Agri (PT. STN)',
-        kebun: map['kebun']?.toString() ?? 'Kebun Plasma Wanggarasi',
-        afdeling: map['afdeling']?.toString() ?? 'Afdeling Plasma BSP',
-        asisten: map['asisten']?.toString() ?? 'Sukri',
-        blok: map['blok']?.toString() ?? '-',
-        bjr: (map['bjr'] as num?)?.toDouble() ?? 15.0,
-        mandor: map['mandor']?.toString() ?? '-',
-        pemanen: map['pemanen']?.toString() ?? '-',
-        nikPemanen: map['nikPemanen']?.toString() ?? '-',
-        jumlahPokokSampel: (map['jumlahPokokSampel'] as num?)?.toInt() ?? 0,
-        janjangPanen: (map['janjangPanen'] ?? map['jumlahTandanPanen'] as num?)?.toInt() ?? 0,
-        brondolanTidakDikutip: (map['brondolanTidakDikutip'] as num?)?.toInt() ?? 0,
-        buahMentah: (map['buahMentah'] as num?)?.toInt() ?? 0,
-        buahMengkal: (map['buahMengkal'] as num?)?.toInt() ?? 0,
-        tandanKosong: (map['tandanKosong'] as num?)?.toInt() ?? 0,
-        buahTinggal: (map['buahTinggal'] as num?)?.toInt() ?? 0,
-        tangkaiPanjang: (map['tangkaiPanjang'] as num?)?.toInt() ?? 0,
-        pelepahSengkleh: (map['pelepahSengkleh'] as num?)?.toInt() ?? 0,
-        pelepahTidakDisusun: (map['pelepahTidakDisusun'] as num?)?.toInt() ?? 0,
-        tidakBeriNomor: (map['tidakBeriNomor'] as num?)?.toInt() ?? 0,
-        tphTidakBersih: (map['tphTidakBersih'] as num?)?.toInt() ?? 0,
-        lat: (map['lat'] as num?)?.toDouble(),
-        lng: (map['lng'] as num?)?.toDouble(),
-        fotoPaths: List<String>.from(map['fotoPaths'] ?? []),
-        mapScreenshotPath: map['mapScreenshotPath']?.toString(),
-        catatan: map['catatan']?.toString() ?? '',
-      );
-}
-typedef DataMap = Map<String, dynamic>;
-
-class MasterDatabase {
-  final String pt;
-  final String kebun;
-  final String afdeling;
-  final String asisten;
-  final String gasWebhookUrl;
-  final List<String> daftarMandor;
-  final List<DataMap> daftarPemanen;
-  final List<DataMap> daftarBlok;
-
-  MasterDatabase({
-    this.pt = 'PT Kencana Agri (PT. STN)',
-    this.kebun = 'Kebun Plasma Wanggarasi',
-    this.afdeling = 'Afdeling Plasma BSP',
-    this.asisten = 'Sukri',
-    this.gasWebhookUrl = '',
-    this.daftarMandor = const ['Pak Candra', 'Pak Ramin', 'Pak Budi', 'Bang Edi'],
-    this.daftarPemanen = const [
-      {'nama': 'Pemanen 1', 'nik': 'PMN-001'},
-      {'nama': 'Pemanen 2', 'nik': 'PMN-002'},
-    ],
-    this.daftarBlok = const [
-      {'blok': 'BLOK A01', 'bjr': 16.5},
-      {'blok': 'BLOK A02', 'bjr': 17.0},
-      {'blok': 'BLOK B01', 'bjr': 15.8},
-    ],
-  });
-
-  String toShareableText() {
-    final payload = jsonEncode({
-      'app': 'IPD_PLASMA_MASTER',
-      'v': 2,
-      'pt': pt,
-      'kebun': kebun,
-      'afdeling': afdeling,
-      'asisten': asisten,
-      'gasWebhookUrl': gasWebhookUrl,
-      'daftarMandor': daftarMandor,
-      'daftarPemanen': daftarPemanen,
-      'daftarBlok': daftarBlok,
-    });
-    return '*[MASTER DATA IPD PLASMA]*\n'
-        'Perusahaan: $pt\n'
-        'Kebun/Afd: $kebun - $afdeling\n'
-        'Asisten: $asisten\n'
-        'Salin seluruh pesan ini lalu tempel di menu *Impor Master Data* pada aplikasi IPD PLASMA:\n\n'
-        '```IPD_MASTER_START\n$payload\nIPD_MASTER_END```';
-  }
-
-  static MasterDatabase? fromShareableText(String raw) {
-    try {
-      String clean = raw.trim();
-      if (clean.contains('IPD_MASTER_START') && clean.contains('IPD_MASTER_END')) {
-        clean = clean.split('IPD_MASTER_START')[1].split('IPD_MASTER_END')[0].trim();
-      }
-      final map = jsonDecode(clean);
-      if (map['app'] != 'IPD_PLASMA_MASTER') return null;
-      return MasterDatabase(
-        pt: map['pt'] ?? 'PT Kencana Agri (PT. STN)',
-        kebun: map['kebun'] ?? 'Kebun Plasma Wanggarasi',
-        afdeling: map['afdeling'] ?? 'Afdeling Plasma BSP',
-        asisten: map['asisten'] ?? 'Sukri',
-        gasWebhookUrl: map['gasWebhookUrl'] ?? '',
-        daftarMandor: List<String>.from(map['daftarMandor'] ?? []),
-        daftarPemanen: (map['daftarPemanen'] as List? ?? [])
-            .map((e) => DataMap.from(e))
-            .toList(),
-        daftarBlok: (map['daftarBlok'] as List? ?? [])
-            .map((e) => DataMap.from(e))
-            .toList(),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Map<String, dynamic> toJson() => {
-        'pt': pt,
-        'kebun': kebun,
-        'afdeling': afdeling,
-        'asisten': asisten,
-        'gasWebhookUrl': gasWebhookUrl,
-        'daftarMandor': daftarMandor,
-        'daftarPemanen': daftarPemanen,
-        'daftarBlok': daftarBlok,
-      };
-
-  factory MasterDatabase.fromJson(Map<String, dynamic> map) => MasterDatabase(
-        pt: map['pt'] ?? 'PT Kencana Agri (PT. STN)',
-        kebun: map['kebun'] ?? 'Kebun Plasma Wanggarasi',
-        afdeling: map['afdeling'] ?? 'Afdeling Plasma BSP',
-        asisten: map['asisten'] ?? 'Sukri',
-        gasWebhookUrl: map['gasWebhookUrl'] ?? '',
-        daftarMandor: List<String>.from(map['daftarMandor'] ?? []),
-        daftarPemanen: (map['daftarPemanen'] as List? ?? [])
-            .map((e) => DataMap.from(e))
-            .toList(),
-        daftarBlok: (map['daftarBlok'] as List? ?? [])
-            .map((e) => DataMap.from(e))
-            .toList(),
+  factory InspeksiItem.fromJson(Map<String, dynamic> json) => InspeksiItem(
+        id: json['id'],
+        tanggal: json['tanggal'],
+        blok: json['blok'],
+        pemanen: json['pemanen'],
+        mandor: json['mandor'],
+        pokokSampel: json['pokokSampel'] ?? 10,
+        bjr: (json['bjr'] ?? 15.0).toDouble(),
+        lat: (json['lat'] ?? 0.0).toDouble(),
+        lng: (json['lng'] ?? 0.0).toDouble(),
+        temuan: Map<String, int>.from(json['temuan'] ?? {}),
+        fotoPaths: List<String>.from(json['fotoPaths'] ?? []),
       );
 }
