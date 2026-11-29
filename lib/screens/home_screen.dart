@@ -549,7 +549,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
             // DAFTAR 10 PARAMETER (INPUT LANGSUNG ANGKA + TOMBOL - & +)
             const Text(
-              'INPUT TEMUAN MUTU PANEN
+              'INPUT TEMUAN MUTU PANEN',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 13,
