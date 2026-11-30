@@ -1,15 +1,12 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/ipd_models.dart';
 import '../services/excel_service.dart';
-import '../services/sheets_service.dart';
 import '../services/storage_service.dart';
-import 'home_form_section.dart';
-import 'master_data_screen.dart';
 import 'pdf_map_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,613 +18,758 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   MasterDatabase _master = MasterDatabase();
-  List<InspeksiItem> _items = [];
-  String? _latestMapScreenshotPath;
+  List<InspeksiItem> _riwayat = [];
 
-  final TextEditingController _blokCtrl = TextEditingController(text: 'BLOK A01');
-  final TextEditingController _pemanenCtrl = TextEditingController();
-  final TextEditingController _nikCtrl = TextEditingController();
-  final TextEditingController _mandorCtrl = TextEditingController();
-  final TextEditingController _keraniCtrl = TextEditingController();
-  final TextEditingController _tphCtrl = TextEditingController(text: '01');
-  final TextEditingController _bjrCtrl = TextEditingController(text: '16.5');
-  final TextEditingController _jjgCtrl = TextEditingController(text: '60');
+  final _blokController = TextEditingController();
+  final _pemanenController = TextEditingController();
+  final _mandorController = TextEditingController();
+  final _pokokSampelController = TextEditingController(text: '10');
+  final _bjrController = TextEditingController(text: '15.0');
 
-  final Map<String, TextEditingController> _temuanControllers = {};
-  final List<String> _currentFotos = [];
+  final Map<String, TextEditingController> _qtyControllers = {};
+  final List<File> _fotoTemuan = [];
+  Position? _posisiGps;
+  bool _loadingGps = false;
+  String? _lastMapScreenshotPath;
 
   @override
   void initState() {
     super.initState();
-    for (var k in kDaftarKriteria) {
-      _temuanControllers[k.kode] = TextEditingController(text: '0');
+    for (var item in kDaftarKriteria) {
+      _qtyControllers[item.kode] = TextEditingController(text: '0');
     }
-    _loadAll();
+    _muatDataOffline();
+    _ambilGps();
   }
 
-  Future<void> _loadAll() async {
+  @override
+  void dispose() {
+    _blokController.dispose();
+    _pemanenController.dispose();
+    _mandorController.dispose();
+    _pokokSampelController.dispose();
+    _bjrController.dispose();
+    for (var c in _qtyControllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _muatDataOffline() async {
     final m = await StorageService.loadMaster();
-    final list = await StorageService.loadInspeksi();
+    final r = await StorageService.loadInspeksi();
+    if (!mounted) return;
     setState(() {
       _master = m;
-      _items = list;
-      if (_master.daftarMandor.isNotEmpty) _mandorCtrl.text = _master.daftarMandor.first;
-      if (_master.daftarKeraniPanen.isNotEmpty) _keraniCtrl.text = _master.daftarKeraniPanen.first;
-      if (_master.daftarPemanen.isNotEmpty) {
-        _pemanenCtrl.text = _master.daftarPemanen.first['nama'] ?? '';
-        _nikCtrl.text = _master.daftarPemanen.first['nik'] ?? '';
+      _riwayat = r;
+      if (_blokController.text.isEmpty && m.daftarBlok.isNotEmpty) {
+        _blokController.text = m.daftarBlok.first;
+      }
+      if (_mandorController.text.isEmpty && m.daftarMandor.isNotEmpty) {
+        _mandorController.text = m.daftarMandor.first;
       }
     });
   }
 
-  void _ubahNilaiKriteria(String kode, int delta) {
-    final ctrl = _temuanControllers[kode]!;
-    final current = int.tryParse(ctrl.text) ?? 0;
-    final next = (current + delta).clamp(0, 99999);
-    setState(() {
-      ctrl.text = '$next';
-    });
-  }
-
-  Future<void> _ambilFotoTemuan() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.camera, imageQuality: 75);
-    if (picked != null) {
-      setState(() => _currentFotos.add(picked.path));
+  Future<void> _ambilGps() async {
+    setState(() => _loadingGps = true);
+    try {
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.high,
+        );
+        if (mounted) setState(() => _posisiGps = pos);
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingGps = false);
     }
   }
 
-  Future<void> _simpanInspeksi() async {
-    if (_pemanenCtrl.text.trim().isEmpty) {
+  int _getNilai(String kode) {
+    return int.tryParse(_qtyControllers[kode]?.text.trim() ?? '0') ?? 0;
+  }
+
+  void _ubahNilai(String kode, int delta) {
+    final saatIni = _getNilai(kode);
+    final baru = (saatIni + delta) < 0 ? 0 : (saatIni + delta);
+    setState(() {
+      _qtyControllers[kode]!.text = baru.toString();
+    });
+  }
+
+  int get _totalDenda {
+    int total = 0;
+    for (var item in kDaftarKriteria) {
+      total += _getNilai(item.kode) * item.denda;
+    }
+    return total;
+  }
+
+  double get _estimasiLossesKg {
+    final bjr = double.tryParse(_bjrController.text.replaceAll(',', '.')) ?? 15.0;
+    final brondolanKg = _getNilai('brondolan') * 0.015;
+    final janjangTinggalKg = (_getNilai('buah_tinggal_pokok') +
+            _getNilai('buah_tinggal_piringan')) *
+        bjr;
+    return brondolanKg + janjangTinggalKg;
+  }
+
+  Future<void> _ambilFoto() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 70,
+    );
+    if (picked != null) {
+      setState(() {
+        _fotoTemuan.add(File(picked.path));
+      });
+    }
+  }
+
+  Future<void> _simpanInspeksiOffline() async {
+    if (_pemanenController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nama Pemanen wajib diisi!')),
+        const SnackBar(
+          content: Text('Isi Nama Pemanen terlebih dahulu!'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
 
-    Position? pos;
-    try {
-      pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high)
-          .timeout(const Duration(seconds: 5));
-    } catch (_) {}
-
-    final Map<String, int> mapTemuan = {};
+    final Map<String, int> temuanMap = {};
     for (var k in kDaftarKriteria) {
-      mapTemuan[k.kode] = int.tryParse(_temuanControllers[k.kode]!.text) ?? 0;
+      temuanMap[k.kode] = _getNilai(k.kode);
     }
 
-    final newItem = InspeksiItem(
+    final itemBaru = InspeksiItem(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      tanggal: DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
-      pt: _master.pt,
-      kebun: _master.kebun,
-      afdeling: _master.afdeling,
-      asisten: _master.asisten,
-      mandor: _mandorCtrl.text.trim(),
-      keraniPanen: _keraniCtrl.text.trim(),
-      pemanen: _pemanenCtrl.text.trim(),
-      nikPemanen: _nikCtrl.text.trim(),
-      blok: _blokCtrl.text.trim().toUpperCase(),
-      noTph: _tphCtrl.text.trim(),
-      pokokSampel: 10,
-      bjr: double.tryParse(_bjrCtrl.text) ?? 16.0,
-      janjangPanen: int.tryParse(_jjgCtrl.text) ?? 50,
-      temuan: mapTemuan,
-      fotoPaths: List.from(_currentFotos),
-      mapScreenshotPath: _latestMapScreenshotPath,
-      lat: pos?.latitude,
-      lng: pos?.longitude,
+      tanggal: DateTime.now().toString().substring(0, 16),
+      blok: _blokController.text.trim().isEmpty ? '-' : _blokController.text.trim(),
+      pemanen: _pemanenController.text.trim(),
+      mandor: _mandorController.text.trim().isEmpty ? '-' : _mandorController.text.trim(),
+      pokokSampel: int.tryParse(_pokokSampelController.text) ?? 10,
+      bjr: double.tryParse(_bjrController.text.replaceAll(',', '.')) ?? 15.0,
+      lat: _posisiGps?.latitude ?? 0.0,
+      lng: _posisiGps?.longitude ?? 0.0,
+      temuan: temuanMap,
+      fotoPaths: _fotoTemuan.map((f) => f.path).toList(),
     );
 
+    await StorageService.tambahInspeksi(itemBaru);
+    await _muatDataOffline();
+
     setState(() {
-      _items.insert(0, newItem);
-      _currentFotos.clear();
       for (var k in kDaftarKriteria) {
-        _temuanControllers[k.kode]!.text = '0';
+        _qtyControllers[k.kode]!.text = '0';
       }
+      _fotoTemuan.clear();
+      _pemanenController.clear();
     });
-    await StorageService.saveInspeksi(_items);
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF1B5E20),
-          content: Text(
-            'Tersimpan Offline! Losses: ${newItem.persentaseLosses.toStringAsFixed(2)}% | Denda: Rp ${newItem.totalDenda}',
+        const SnackBar(
+          content: Text('Tersimpan Offline! Siap direkap ke Excel / WhatsApp.'),
+          backgroundColor: Color(0xFF1B5E20),
+        ),
+      );
+    }
+  }
+
+  void _kirimRekapWhatsApp() {
+    if (_riwayat.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Belum ada data inspeksi tersimpan.')),
+      );
+      return;
+    }
+
+    int grandDenda = 0;
+    double grandLosses = 0;
+    final buffer = StringBuffer();
+    buffer.writeln('*LAPORAN INSPEKSI MUTU PANEN (IPD)*');
+    buffer.writeln('*${_master.namaPt}*');
+    buffer.writeln('Afdeling : ${_master.afdeling}');
+    buffer.writeln('Asisten  : ${_master.asisten}');
+    buffer.writeln('Tanggal  : ${DateTime.now().toString().substring(0, 10)}');
+    buffer.writeln('------------------------------------');
+
+    for (int i = 0; i < _riwayat.length; i++) {
+      final it = _riwayat[i];
+      grandDenda += it.totalDenda;
+      grandLosses += it.estimasiLossesKg;
+      buffer.writeln('${i + 1}. *${it.pemanen}* (Blok ${it.blok})');
+      buffer.writeln(
+          '   • Denda: Rp ${it.totalDenda} | Losses: ${it.estimasiLossesKg.toStringAsFixed(2)} Kg');
+      buffer.writeln('   • Mutu : ${it.kategoriMutu}');
+    }
+
+    buffer.writeln('------------------------------------');
+    buffer.writeln('*TOTAL KESELURUHAN LOSSES : ${grandLosses.toStringAsFixed(2)} Kg*');
+    buffer.writeln('*TOTAL KESELURUHAN DENDA  : Rp $grandDenda*');
+
+    Share.share(buffer.toString());
+  }
+    void _bukaDialogMasterData() {
+    final ptCtrl = TextEditingController(text: _master.namaPt);
+    final afdCtrl = TextEditingController(text: _master.afdeling);
+    final astCtrl = TextEditingController(text: _master.asisten);
+    final sheetCtrl = TextEditingController(text: _master.sheetUrl);
+    final blokCtrl = TextEditingController(text: _master.daftarBlok.join(', '));
+    final pemanenCtrl =
+        TextEditingController(text: _master.daftarPemanen.join(', '));
+    final importCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'PENGATURAN MASTER DATABASE & SHEETS',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                    color: Color(0xFF1B5E20)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ptCtrl,
+                decoration:
+                    const InputDecoration(labelText: 'Nama Perusahaan / Kop'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: afdCtrl,
+                decoration:
+                    const InputDecoration(labelText: 'Afdeling / Kebun'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: astCtrl,
+                decoration: const InputDecoration(labelText: 'Nama Asisten'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: blokCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Daftar Blok (Pisahkan dengan koma)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pemanenCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Daftar Pemanen (Pisahkan dengan koma)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: sheetCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'URL Web App Google Sheets (Opsional)'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: () async {
+                  final baru = MasterDatabase(
+                    namaPt: ptCtrl.text.trim(),
+                    afdeling: afdCtrl.text.trim(),
+                    asisten: astCtrl.text.trim(),
+                    sheetUrl: sheetCtrl.text.trim(),
+                    daftarBlok: blokCtrl.text
+                        .split(',')
+                        .map((e) => e.trim())
+                        .where((e) => e.isNotEmpty)
+                        .toList(),
+                    daftarPemanen: pemanenCtrl.text
+                        .split(',')
+                        .map((e) => e.trim())
+                        .where((e) => e.isNotEmpty)
+                        .toList(),
+                  );
+                  await StorageService.saveMaster(baru);
+                  await _muatDataOffline();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                icon: const Icon(Icons.save),
+                label: const Text('SIMPAN MASTER DATABASE'),
+              ),
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () =>
+                          StorageService.shareMasterWhatsApp(_master),
+                      icon: const Icon(Icons.share, color: Color(0xFF1B5E20)),
+                      label: const Text('Ekspor ke WA'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        if (importCtrl.text.trim().isEmpty) return;
+                        try {
+                          final imported =
+                              MasterDatabase.importString(importCtrl.text);
+                          await StorageService.saveMaster(imported);
+                          await _muatDataOffline();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (_) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content:
+                                    Text('Format kode Master WA tidak valid!')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.download, color: Colors.blue),
+                      label: const Text('Impor Kode WA'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: importCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'Tempel teks MASTER_IPD:... dari WhatsApp di sini',
+                ),
+              ),
+            ],
           ),
         ),
-      );
-    }
-  }
-
-  Future<void> _exportDanShareExcel() async {
-    if (_items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Belum ada data inspeksi untuk direkap.')),
-      );
-      return;
-    }
-    final file = await ExcelService.generateLaporanExcel(
-      items: _items,
-      master: _master,
-      activeMapScreenshotPath: _latestMapScreenshotPath,
+      ),
     );
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: 'Rekapitulasi IPD ${_master.pt} - ${_master.afdeling} (3 Sheet: Rekapan, Foto Temuan, SS Map)',
-    );
-  }
-
-  Future<void> _kirimKeGoogleSheets() async {
-    if (_master.gasWebhookUrl.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Isi URL Web App Google Sheets terlebih dahulu di menu Master Data.')),
-      );
-      return;
-    }
-    final ok = await SheetsService.syncRingkasanToSheets(
-      webhookUrl: _master.gasWebhookUrl,
-      master: _master,
-      items: _items,
-    );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: ok ? const Color(0xFF1B5E20) : Colors.red,
-          content: Text(ok
-              ? 'Berhasil sinkronisasi Ranking Losses, Mutu Ancak & Total Denda ke Google Sheets!'
-              : 'Gagal terhubung ke Google Sheets. Periksa koneksi internet.'),
-        ),
-      );
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
-    final totalSemuaDenda = _items.fold<int>(0, (sum, e) => sum + e.totalDenda);
-
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 12,
-        title: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Image.asset(
-                'assets/images/logo_kencana.png',
-                width: 34,
-                height: 34,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Icon(Icons.eco, color: Color(0xFFF9A825)),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('IPD PLASMA', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  Text('${_master.pt} • ${_master.afdeling}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: Colors.white70)),
-                ],
-              ),
-            ),
-          ],
+        title: const Text(
+          'IPD PLASMA WANGGARASI',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
         actions: [
           IconButton(
-            tooltip: 'Peta PDF Blok',
-            icon: const Icon(Icons.map_outlined),
+            icon: const Icon(Icons.map),
+            tooltip: 'Peta PDF Avenza',
             onPressed: () {
               Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => PdfMapScreen(
-                    items: _items,
-                    onMapScreenshotSaved: (path) => setState(() => _latestMapScreenshotPath = path),
+                    daftarTemuan: _riwayat,
+                    onScreenshotCaptured: (path) {
+                      setState(() => _lastMapScreenshotPath = path);
+                    },
                   ),
                 ),
               );
             },
           ),
           IconButton(
-            tooltip: 'Master Data & WA Sync',
             icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => MasterDataScreen(
-                    master: _master,
-                    onSave: (updated) {
-                      setState(() {
-                        _master = updated;
-                        if (_master.daftarMandor.isNotEmpty) _mandorCtrl.text = _master.daftarMandor.first;
-                        if (_master.daftarKeraniPanen.isNotEmpty) _keraniCtrl.text = _master.daftarKeraniPanen.first;
-                      });
-                    },
+            tooltip: 'Master Data & Sheets',
+            onPressed: _bukaDialogMasterData,
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF1B5E20), width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.05),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset(
+                      'assets/images/logo_kencana.png',
+                      width: 54,
+                      height: 54,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.eco,
+                        size: 48,
+                        color: Color(0xFF1B5E20),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _master.namaPt,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Color(0xFF1B5E20),
+                          ),
+                        ),
+                        Text(
+                          '${_master.afdeling} • Asisten: ${_master.asisten}',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.black87),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.gps_fixed,
+                              size: 13,
+                              color: _posisiGps != null
+                                  ? Colors.green.shade700
+                                  : Colors.orange,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                _loadingGps
+                                    ? 'Mencari GPS...'
+                                    : _posisiGps != null
+                                        ? '${_posisiGps!.latitude.toStringAsFixed(5)}, ${_posisiGps!.longitude.toStringAsFixed(5)}'
+                                        : 'Mode Offline Aktif',
+                                style: const TextStyle(
+                                    fontSize: 11, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              elevation: 1,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _blokController,
+                            decoration: const InputDecoration(labelText: 'Blok'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _pokokSampelController,
+                            keyboardType: TextInputType.number,
+                            decoration:
+                                const InputDecoration(labelText: 'Pokok Sampel'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _bjrController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            decoration:
+                                const InputDecoration(labelText: 'BJR (Kg)'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: _pemanenController,
+                            decoration:
+                                const InputDecoration(labelText: 'Nama Pemanen'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: _mandorController,
+                            decoration:
+                                const InputDecoration(labelText: 'Mandor'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'INPUT TEMUAN MUTU PANEN & LOSSES',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: Color(0xFF1B5E20),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...kDaftarKriteria.map((kriteria) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              kriteria.nama,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            Text(
+                              'Rp ${kriteria.denda}/${kriteria.satuan}${kriteria.isLosses ? ' • LOSSES' : ''}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: kriteria.isLosses
+                                    ? Colors.red.shade700
+                                    : Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => _ubahNilai(kriteria.kode, -1),
+                        icon: const Icon(Icons.remove_circle,
+                            color: Colors.red, size: 28),
+                      ),
+                      SizedBox(
+                        width: 54,
+                        height: 38,
+                        child: TextField(
+                          controller: _qtyControllers[kriteria.kode],
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly
+                          ],
+                          onChanged: (_) => setState(() {}),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 15),
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 6),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => _ubahNilai(kriteria.kode, 1),
+                        icon: const Icon(Icons.add_circle,
+                            color: Color(0xFF1B5E20), size: 28),
+                      ),
+                    ],
                   ),
                 ),
               );
-            },
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF1B5E20), Color(0xFF2E7D32)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+            }),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _ambilFoto,
+                    icon: const Icon(Icons.camera_alt),
+                    label: Text('Foto (${_fotoTemuan.length})'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PdfMapScreen(
+                            daftarTemuan: _riwayat,
+                            onScreenshotCaptured: (path) {
+                              setState(() => _lastMapScreenshotPath = path);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.map),
+                    label: const Text('Buka Peta PDF'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1B5E20),
+                borderRadius: BorderRadius.circular(12),
               ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('TOTAL DENDA TERKUMPUL',
-                            style: TextStyle(color: Colors.white70, fontSize: 11)),
-                        const SizedBox(height: 2),
-                        Text(currency.format(totalSemuaDenda),
-                            style: const TextStyle(
-                                color: Color(0xFFF9A825), fontSize: 20, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    Chip(
-                      backgroundColor: Colors.white,
-                      label: Text('${_items.length} Sampel',
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B5E20))),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFF9A825),
-                          foregroundColor: const Color(0xFF1B5E20),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'ESTIMASI LOSSES:',
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                      Text(
+                        '${_estimasiLossesKg.toStringAsFixed(2)} Kg',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
                         ),
-                        onPressed: _exportDanShareExcel,
-                        icon: const Icon(Icons.table_view, size: 18),
-                        label: const Text('Excel 3 Sheet', style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xFF1B5E20),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'TOTAL DENDA ANCAK:',
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                      Text(
+                        'Rp $_totalDenda',
+                        style: const TextStyle(
+                          color: Colors.amberAccent,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
                         ),
-                        onPressed: _kirimKeGoogleSheets,
-                        icon: const Icon(Icons.cloud_upload, size: 18),
-                        label: const Text('Sync Sheets', style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Memanggil Bagian 2 (Form Input Identitas & 10 Kriteria)
-          HomeFormSection(
-            master: _master,
-            blokCtrl: _blokCtrl,
-            tphCtrl: _tphCtrl,
-            bjrCtrl: _bjrCtrl,
-            pemanenCtrl: _pemanenCtrl,
-            nikCtrl: _nikCtrl,
-            mandorCtrl: _mandorCtrl,
-            keraniCtrl: _keraniCtrl,
-            jjgCtrl: _jjgCtrl,
-            temuanControllers: _temuanControllers,
-            jumlahFoto: _currentFotos.length,
-            onUbahKriteria: _ubahNilaiKriteria,
-            onRefreshState: () => setState(() {}),
-            onAmbilFoto: _ambilFotoTemuan,
-            onSimpanInspeksi: _simpanInspeksi,
-          ),
-
-          const SizedBox(height: 20),
-          const Text('Riwayat Pemeriksaan Tersimpan (Offline)',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-          const SizedBox(height: 8),
-          ..._items.map((item) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: item.tingkatRisiko == 'MERAH'
-                        ? Colors.red
-                        : (item.tingkatRisiko == 'ORANYE' ? Colors.deepOrange : Colors.amber),
-                    child: Text(item.blok.replaceAll('BLOK ', ''),
-                        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                    ],
                   ),
-                  title: Text('${item.pemanen} • Mandor: ${item.mandor}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  subtitle: Text(
-                      'Kerani: ${item.keraniPanen} | Losses: ${item.persentaseLosses.toStringAsFixed(2)}% • Denda: ${currency.format(item.totalDenda)}'),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline, color: Colors.grey),
-                    onPressed: () async {
-                      setState(() => _items.removeWhere((e) => e.id == item.id));
-                      await StorageService.saveInspeksi(_items);
-                    },
-                  ),
-                ),
-              )),
-        ],
-      ),
-    );
-  }
-}
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../models/ipd_models.dart';
-
-class HomeFormSection extends StatelessWidget {
-  final MasterDatabase master;
-  final TextEditingController blokCtrl;
-  final TextEditingController tphCtrl;
-  final TextEditingController bjrCtrl;
-  final TextEditingController pemanenCtrl;
-  final TextEditingController nikCtrl;
-  final TextEditingController mandorCtrl;
-  final TextEditingController keraniCtrl;
-  final TextEditingController jjgCtrl;
-  final Map<String, TextEditingController> temuanControllers;
-  final int jumlahFoto;
-  final Function(String kode, int delta) onUbahKriteria;
-  final VoidCallback onRefreshState;
-  final VoidCallback onAmbilFoto;
-  final VoidCallback onSimpanInspeksi;
-
-  const HomeFormSection({
-    super.key,
-    required this.master,
-    required this.blokCtrl,
-    required this.tphCtrl,
-    required this.bjrCtrl,
-    required this.pemanenCtrl,
-    required this.nikCtrl,
-    required this.mandorCtrl,
-    required this.keraniCtrl,
-    required this.jjgCtrl,
-    required this.temuanControllers,
-    required this.jumlahFoto,
-    required this.onUbahKriteria,
-    required this.onRefreshState,
-    required this.onAmbilFoto,
-    required this.onSimpanInspeksi,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('1. Identitas Pemeriksaan Ancak',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1B5E20))),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: blokCtrl,
-                        decoration: const InputDecoration(labelText: 'Blok', border: OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: tphCtrl,
-                        decoration: const InputDecoration(labelText: 'No. TPH', border: OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: bjrCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'BJR (Kg)', border: OutlineInputBorder()),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (master.daftarPemanen.isNotEmpty) ...[
-                  DropdownButtonFormField>(
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Pilih Pemanen dari Master (Opsional)',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: master.daftarPemanen
-                        .map((p) => DropdownMenuItem(
-                              value: p,
-                              child: Text('${p['nama']} (${p['nik']})'),
-                            ))
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        pemanenCtrl.text = val['nama'] ?? '';
-                        nikCtrl.text = val['nik'] ?? '';
-                        onRefreshState();
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 10),
                 ],
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: pemanenCtrl,
-                        decoration: const InputDecoration(labelText: 'Nama Pemanen', border: OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: nikCtrl,
-                        decoration: const InputDecoration(labelText: 'NIK', border: OutlineInputBorder()),
-                      ),
-                    ),
-                  ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: _simpanInspeksiOffline,
+              icon: const Icon(Icons.save),
+              label: const Text(
+                'SIMPAN INSPEKSI (OFFLINE)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            const Divider(height: 28),
+            Text(
+              'REKAPITULASI TERSIMPAN (${_riwayat.length} ANCAK)',
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: Color(0xFF1B5E20),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _riwayat.isEmpty
+                        ? null
+                        : () => ExcelService.exportDanShareExcel(
+                              master: _master,
+                              items: _riwayat,
+                              mapScreenshotPath: _lastMapScreenshotPath,
+         ),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.teal.shade800),
+                    icon: const Icon(Icons.table_chart, size: 18),
+                    label: const Text('Excel 3 Sheet',
+                        style: TextStyle(fontSize: 12)),
+                  ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: master.daftarMandor.contains(mandorCtrl.text) ? mandorCtrl.text : null,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Mandor Panen', border: OutlineInputBorder()),
-                        items: master.daftarMandor
-                            .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            mandorCtrl.text = val;
-                            onRefreshState();
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: master.daftarKeraniPanen.contains(keraniCtrl.text) ? keraniCtrl.text : null,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Kerani Panen', border: OutlineInputBorder()),
-                        items: master.daftarKeraniPanen
-                            .map((k) => DropdownMenuItem(value: k, child: Text(k)))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            keraniCtrl.text = val;
-                            onRefreshState();
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: jjgCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Jumlah Janjang Panen', border: OutlineInputBorder()),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _riwayat.isEmpty ? null : _kirimRekapWhatsApp,
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green.shade700),
+                    icon: const Icon(Icons.share, size: 18),
+                    label:
+                        const Text('Rekap WA', style: TextStyle(fontSize: 12)),
+                  ),
                 ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('2. Input Temuan Mutu Buah & Ancak',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1B5E20))),
-                const Text('Ketik angka langsung atau gunakan tombol − / +',
-                    style: TextStyle(fontSize: 11.5, color: Colors.black54)),
-                const Divider(height: 18),
-                ...kDaftarKriteria.map((k) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(k.nama, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                              Text('Denda: Rp ${k.tarif} / ${k.satuan}',
-                                  style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => onUbahKriteria(k.kode, -1),
-                          icon: const Icon(Icons.remove_circle_outline, color: Colors.red),
-                        ),
-                        SizedBox(
-                          width: 64,
-                          height: 38,
-                          child: TextField(
-                            controller: temuanControllers[k.kode],
-                            textAlign: TextAlign.center,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                            decoration: const InputDecoration(
-                              contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                              border: OutlineInputBorder(),
-                            ),
-                            onChanged: (_) => onRefreshState(),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => onUbahKriteria(k.kode, 1),
-                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF1B5E20)),
-                        ),
-                      ],
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                if (_master.sheetUrl.isEmpty) {
+                  _bukaDialogMasterData();
+                  return;
+                }
+                final ok = await StorageService.syncRingkasanKeSheets(
+                    _master, _riwayat);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(ok
+                          ? 'Berhasil sinkronisasi Ranking & Denda ke Google Sheets!'
+                          : 'Gagal kirim (Cek koneksi internet atau URL Sheets)'),
                     ),
                   );
-                }),
-              ],
+                }
+              },
+              icon: const Icon(Icons.cloud_upload),
+              label: const Text('Sinkron Ranking & Mutu ke Google Sheets'),
             ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: onAmbilFoto,
-              icon: const Icon(Icons.camera_alt),
-              label: Text('Foto ($jumlahFoto)'),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1B5E20),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                onPressed: onSimpanInspeksi,
-                icon: const Icon(Icons.check_circle),
-                label: const Text('SIMPAN INSPEKSI', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ),
+            const SizedBox(height: 24),
           ],
         ),
-      ],
+      ),
     );
   }
 }
