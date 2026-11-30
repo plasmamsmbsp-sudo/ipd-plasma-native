@@ -47,7 +47,6 @@ class ExcelService {
       backgroundColorHex: ExcelColor.fromHexString('#FFEBEE'),
     );
 
-    // Kop Perusahaan
     sheet1.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('D1'));
     final c1 = sheet1.cell(CellIndex.indexByString('A1'));
     c1.value = TextCellValue(master.namaPt.toUpperCase());
@@ -182,11 +181,13 @@ class ExcelService {
 
     int noFoto = 1;
     for (var it in items) {
+      final latStr = (it.lat ?? 0.0).toStringAsFixed(6);
+      final lngStr = (it.lng ?? 0.0).toStringAsFixed(6);
       if (it.fotoPaths.isEmpty) {
         sheet2.appendRow([
           IntCellValue(noFoto++),
           TextCellValue('${it.blok} - ${it.pemanen}'),
-          TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+          TextCellValue('$latStr, $lngStr'),
           TextCellValue('Tidak ada lampiran foto'),
         ]);
       } else {
@@ -195,7 +196,7 @@ class ExcelService {
           sheet2.appendRow([
             IntCellValue(noFoto++),
             TextCellValue('${it.blok} - ${it.pemanen}'),
-            TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+            TextCellValue('$latStr, $lngStr'),
             TextCellValue('Tersimpan: $fileName'),
           ]);
         }
@@ -224,13 +225,15 @@ class ExcelService {
     ]);
 
     for (var it in items) {
+      final latStr = (it.lat ?? 0.0).toStringAsFixed(6);
+      final lngStr = (it.lng ?? 0.0).toStringAsFixed(6);
       final pinWarna = it.totalDenda >= 20000
           ? 'MERAH (Denda Tinggi)'
           : (it.totalDenda > 0 ? 'ORANYE (Ada Temuan)' : 'HIJAU (Bersih)');
       sheet3.appendRow([
         TextCellValue(it.blok),
         TextCellValue(it.pemanen),
-        TextCellValue('${it.lat.toStringAsFixed(6)}, ${it.lng.toStringAsFixed(6)}'),
+        TextCellValue('$latStr, $lngStr'),
         TextCellValue(pinWarna),
       ]);
     }
