@@ -26,7 +26,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Konfigurasi Android Universal & Kotlin 1.9.22
+      - name: Konfigurasi Android, Ikon Kencana & Kotlin 1.9.22
         run: |
           flutter create . --platforms=android --project-name ipd_plasma
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle || true
@@ -39,6 +39,11 @@ jobs:
           sed -i 's/1\.8\.[0-9]*/1.9.22/g' android/settings.gradle || true
           sed -i 's/android:label="[^"]*"/android:label="IPD PLASMA"/g' android/app/src/main/AndroidManifest.xml || true
           sed -i '/<application/i \    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml || true
+          if [ -f "assets/images/logo_kencana.png" ]; then
+            for dir in android/app/src/main/res/mipmap-*; do
+              cp -f assets/images/logo_kencana.png "$dir/ic_launcher.png"
+            done
+          fi
 
       - name: Install Dependencies
         run: flutter pub get
