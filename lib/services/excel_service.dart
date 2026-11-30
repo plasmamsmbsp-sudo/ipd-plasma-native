@@ -12,9 +12,7 @@ class ExcelService {
   }) async {
     final excel = Excel.createExcel();
 
-    // =========================================================================
-    // SHEET 1: REKAPAN IPD (FORMAT PORTRAIT SELULER + KOP PERUSAHAAN)
-    // =========================================================================
+    // SHEET 1: REKAPAN IPD (PORTRAIT SELULER + KOP PERUSAHAAN)
     final Sheet sheet1 = excel['REKAPAN_IPD'];
     excel.setDefaultSheet('REKAPAN_IPD');
     if (excel.sheets.containsKey('Sheet1')) {
@@ -158,9 +156,7 @@ class ExcelService {
       sheet1.appendRow([TextCellValue('')]);
     }
 
-    // =========================================================================
     // SHEET 2: FOTO TEMUAN LAPANGAN
-    // =========================================================================
     final Sheet sheet2 = excel['FOTO_TEMUAN'];
     sheet2.setColumnWidth(0, 8);
     sheet2.setColumnWidth(1, 22);
@@ -207,9 +203,7 @@ class ExcelService {
       }
     }
 
-    // =========================================================================
     // SHEET 3: SS MAP TEMUAN
-    // =========================================================================
     final Sheet sheet3 = excel['SS_MAP_TEMUAN'];
     sheet3.setColumnWidth(0, 14);
     sheet3.setColumnWidth(1, 22);
