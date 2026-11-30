@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:excel/excel.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/ipd_models.dart';
@@ -14,7 +13,7 @@ class ExcelService {
     final excel = Excel.createExcel();
 
     // =========================================================================
-    // SHEET 1: REKAPAN IPD (FORMAT PORTRAIT SELULER + KOP LOGO)
+    // SHEET 1: REKAPAN IPD (FORMAT PORTRAIT SELULER + KOP PERUSAHAAN)
     // =========================================================================
     final Sheet sheet1 = excel['REKAPAN_IPD'];
     excel.setDefaultSheet('REKAPAN_IPD');
@@ -22,15 +21,14 @@ class ExcelService {
       excel.delete('Sheet1');
     }
 
-    // Atur lebar kolom agar pas di layar HP Portrait (4 Kolom Utama)
-    sheet1.setColumnWidth(0, 26); // Parameter / Keterangan
-    sheet1.setColumnWidth(1, 14); // Nilai / Blok
-    sheet1.setColumnWidth(2, 16); // Denda / Mutu
-    sheet1.setColumnWidth(3, 18); // Keterangan / Ranking
+    sheet1.setColumnWidth(0, 26);
+    sheet1.setColumnWidth(1, 14);
+    sheet1.setColumnWidth(2, 16);
+    sheet1.setColumnWidth(3, 18);
 
     final headerStyle = CellStyle(
       bold: true,
-      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      fontColorHex: ExcelColor.white,
       backgroundColorHex: ExcelColor.fromHexString('#1B5E20'),
       horizontalAlign: HorizontalAlign.Center,
       verticalAlign: VerticalAlign.Center,
@@ -64,17 +62,11 @@ class ExcelService {
       TextCellValue('Afdeling: ${master.afdeling}'),
       TextCellValue('Asisten: ${master.asisten}'),
       TextCellValue('Tanggal: ${DateTime.now().toString().substring(0, 10)}'),
-      TextCellValue('Total Sampel: ${items.length}'),
+      TextCellValue('Sampel: ${items.length}'),
     ]);
-
-    // Sisipkan logo perusahaan jika tersedia di assets
-    try {
-      await rootBundle.load('assets/images/logo_kencana.png');
-    } catch (_) {}
 
     sheet1.appendRow([TextCellValue('')]);
 
-    // Ringkasan Total Keseluruhan
     int grandDenda = 0;
     double grandLosses = 0;
     for (var it in items) {
@@ -94,7 +86,6 @@ class ExcelService {
       TextCellValue('Status Mutu'),
     ]);
 
-    // Urutkan ranking losses tertinggi
     final sortedItems = List<InspeksiItem>.from(items)
       ..sort((a, b) => b.estimasiLossesKg.compareTo(a.estimasiLossesKg));
 
@@ -123,7 +114,6 @@ class ExcelService {
 
     sheet1.appendRow([TextCellValue('')]);
 
-    // Detail Per Inspeksi (Portrait Block per Pemanen agar mudah dibaca di layar HP)
     final detailHeaderRow = sheet1.maxRows;
     sheet1.merge(
       CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: detailHeaderRow),
@@ -213,7 +203,7 @@ class ExcelService {
     }
 
     // =========================================================================
-    // SHEET 3: SS MAP TEMUAN (SCREENSHOT PETA BLOK & TITIK TEMUAN)
+    // SHEET 3: SS MAP TEMUAN
     // =========================================================================
     final Sheet sheet3 = excel['SS_MAP_TEMUAN'];
     sheet3.setColumnWidth(0, 14);
@@ -255,7 +245,6 @@ class ExcelService {
       ),
     ]);
 
-    // Simpan ke folder sementara & langsung bagikan via WhatsApp / Aplikasi lain
     final dir = await getTemporaryDirectory();
     final tglFile = DateTime.now().toIso8601String().substring(0, 10);
     final filePath = '${dir.path}/Rekap_IPD_Plasma_$tglFile.xlsx';
@@ -267,7 +256,6 @@ class ExcelService {
         ..writeAsBytesSync(fileBytes);
 
       final filesToShare = <XFile>[XFile(file.path)];
-      // Ikut sertakan gambar SS Peta PDF jika ada agar lengkap dalam 1x kirim
       if (mapScreenshotPath != null && File(mapScreenshotPath).existsSync()) {
         filesToShare.add(XFile(mapScreenshotPath));
       }
