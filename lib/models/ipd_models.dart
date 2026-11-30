@@ -34,40 +34,55 @@ class MasterDatabase {
   String afdeling;
   String asisten;
   String sheetUrl;
+  List<String> daftarPt;
+  List<String> daftarAfdeling;
   List<String> daftarBlok;
   List<String> daftarPemanen;
   List<String> daftarMandor;
+  List<String> daftarKerani;
 
   MasterDatabase({
     this.namaPt = 'PT KENCANA AGRI - PLASMA WANGGARASI',
-    this.afdeling = 'AFDELING BSP (PT. STN)',
+    this.afdeling = 'AFDELING PLASMA BSP',
     this.asisten = 'Bro Sukri',
     this.sheetUrl = '',
+    List<String>? daftarPt,
+    List<String>? daftarAfdeling,
     List<String>? daftarBlok,
     List<String>? daftarPemanen,
     List<String>? daftarMandor,
-  })  : daftarBlok = daftarBlok ?? ['A01', 'A02', 'B01', 'B02'],
-        daftarPemanen = daftarPemanen ?? ['Pemanen 1', 'Pemanen 2'],
-        daftarMandor = daftarMandor ?? ['Mandor 1'];
+    List<String>? daftarKerani,
+  })  : daftarPt = daftarPt ?? ['PT KENCANA AGRI - PLASMA WANGGARASI', 'PT. STN (PLASMA MSM)'],
+        daftarAfdeling = daftarAfdeling ?? ['AFDELING PLASMA BSP', 'AFDELING PLASMA MSM', 'PLASMA AREA 4'],
+        daftarBlok = daftarBlok ?? ['A01', 'A02', 'B01', 'B02', 'C01'],
+        daftarPemanen = daftarPemanen ?? ['Pemanen 1', 'Pemanen 2', 'Pemanen 3'],
+        daftarMandor = daftarMandor ?? ['Mas Budi', 'Mandor 1'],
+        daftarKerani = daftarKerani ?? ['Ebhy', 'Kerani 1'];
 
   Map<String, dynamic> toJson() => {
         'namaPt': namaPt,
         'afdeling': afdeling,
         'asisten': asisten,
         'sheetUrl': sheetUrl,
+        'daftarPt': daftarPt,
+        'daftarAfdeling': daftarAfdeling,
         'daftarBlok': daftarBlok,
         'daftarPemanen': daftarPemanen,
         'daftarMandor': daftarMandor,
+        'daftarKerani': daftarKerani,
       };
 
   factory MasterDatabase.fromJson(Map<String, dynamic> json) => MasterDatabase(
         namaPt: json['namaPt'] ?? 'PT KENCANA AGRI - PLASMA WANGGARASI',
-        afdeling: json['afdeling'] ?? 'AFDELING BSP (PT. STN)',
+        afdeling: json['afdeling'] ?? 'AFDELING PLASMA BSP',
         asisten: json['asisten'] ?? 'Bro Sukri',
         sheetUrl: json['sheetUrl'] ?? '',
+        daftarPt: List<String>.from(json['daftarPt'] ?? ['PT KENCANA AGRI - PLASMA WANGGARASI']),
+        daftarAfdeling: List<String>.from(json['daftarAfdeling'] ?? ['AFDELING PLASMA BSP']),
         daftarBlok: List<String>.from(json['daftarBlok'] ?? ['A01']),
         daftarPemanen: List<String>.from(json['daftarPemanen'] ?? ['Pemanen 1']),
-        daftarMandor: List<String>.from(json['daftarMandor'] ?? ['Mandor 1']),
+        daftarMandor: List<String>.from(json['daftarMandor'] ?? ['Mas Budi']),
+        daftarKerani: List<String>.from(json['daftarKerani'] ?? ['Ebhy']),
       );
 
   String exportString() => base64Encode(utf8.encode(jsonEncode(toJson())));
@@ -82,9 +97,12 @@ class MasterDatabase {
 class InspeksiItem {
   final String id;
   final String tanggal;
+  final String pt;
+  final String afdeling;
   final String blok;
   final String pemanen;
   final String mandor;
+  final String kerani;
   final int pokokSampel;
   final double bjr;
   final double? lat;
@@ -95,9 +113,12 @@ class InspeksiItem {
   InspeksiItem({
     required this.id,
     required this.tanggal,
+    required this.pt,
+    required this.afdeling,
     required this.blok,
     required this.pemanen,
     required this.mandor,
+    required this.kerani,
     required this.pokokSampel,
     required this.bjr,
     this.lat,
@@ -132,9 +153,12 @@ class InspeksiItem {
   Map<String, dynamic> toJson() => {
         'id': id,
         'tanggal': tanggal,
+        'pt': pt,
+        'afdeling': afdeling,
         'blok': blok,
         'pemanen': pemanen,
         'mandor': mandor,
+        'kerani': kerani,
         'pokokSampel': pokokSampel,
         'bjr': bjr,
         'lat': lat,
@@ -146,9 +170,12 @@ class InspeksiItem {
   factory InspeksiItem.fromJson(Map<String, dynamic> json) => InspeksiItem(
         id: json['id'] ?? '',
         tanggal: json['tanggal'] ?? '',
+        pt: json['pt'] ?? 'PT KENCANA AGRI - PLASMA WANGGARASI',
+        afdeling: json['afdeling'] ?? 'AFDELING PLASMA BSP',
         blok: json['blok'] ?? '',
         pemanen: json['pemanen'] ?? '',
         mandor: json['mandor'] ?? '',
+        kerani: json['kerani'] ?? '',
         pokokSampel: json['pokokSampel'] ?? 10,
         bjr: (json['bjr'] ?? 15.0).toDouble(),
         lat: (json['lat'] as num?)?.toDouble(),
