@@ -1,3 +1,11 @@
+name: ipd_plasma
+description: Aplikasi Inspeksi Mutu Panen & Losses PT Kencana Agri - Plasma Wanggarasi
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
 dependencies:
   flutter:
     sdk: flutter
@@ -11,4 +19,14 @@ dependencies:
   excel: ^4.0.6
   http: ^1.2.1
   intl: ^0.19.0
-  
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/logo_kencana.png
+    
