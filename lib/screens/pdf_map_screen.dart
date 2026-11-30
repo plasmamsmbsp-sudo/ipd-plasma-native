@@ -40,7 +40,6 @@ class _PdfMapScreenState extends State<PdfMapScreen> {
   Position? _currentPos;
   final List<Position> _trackPoints = [];
 
-  // Kalibrasi Batas Koordinat Peta (Default: Area Wanggarasi Plasma MSM & BSP)
   double _topLat = 0.575000;
   double _bottomLat = 0.515000;
   double _leftLng = 121.665000;
@@ -579,8 +578,10 @@ class _GeoMapOverlayPainter extends CustomPainter {
     }
 
     for (final item in temuanList) {
-      if (item.lat == 0 && item.lng == 0) continue;
-      final pinOffset = latLngToPixel(item.lat, item.lng);
+      final double? lat = item.lat;
+      final double? lng = item.lng;
+      if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
+      final pinOffset = latLngToPixel(lat, lng);
 
       Color pinColor = Colors.amber.shade700;
       if (item.totalDenda >= 20000) {
@@ -620,4 +621,3 @@ class _GeoMapOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _GeoMapOverlayPainter oldDelegate) => true;
 }
-
