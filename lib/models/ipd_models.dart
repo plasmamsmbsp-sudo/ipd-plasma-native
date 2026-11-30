@@ -1,403 +1,159 @@
-  void _bukaDialogKalibrasi() {
-    final topCtrl = TextEditingController(text: _topLat.toString());
-    final botCtrl = TextEditingController(text: _bottomLat.toString());
-    final leftCtrl = TextEditingController(text: _leftLng.toString());
-    final rightCtrl = TextEditingController(text: _rightLng.toString());
+import 'dart:convert';
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(
-          'Kalibrasi Batas Peta PDF',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Sesuaikan koordinat tepi peta agar titik biru pas di blok Anda (atau ketuk "Pas-kan Posisi Saya Sekarang"):',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 10),
-              if (_currentPos != null)
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    setState(() {
-                      _topLat = _currentPos!.latitude + 0.025;
-                      _bottomLat = _currentPos!.latitude - 0.025;
-                      _leftLng = _currentPos!.longitude - 0.035;
-                      _rightLng = _currentPos!.longitude + 0.035;
-                    });
-                    await _saveKalibrasi();
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    _lokasiSayaDanZoom();
-                  },
-                  icon: const Icon(Icons.my_location, size: 18),
-                  label: const Text(
-                    'Pas-kan Posisi Saya Sekarang',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: topCtrl,
-                decoration: const InputDecoration(labelText: 'Latitude Atas (Utara)'),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: botCtrl,
-                decoration: const InputDecoration(labelText: 'Latitude Bawah (Selatan)'),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: leftCtrl,
-                decoration: const InputDecoration(labelText: 'Longitude Kiri (Barat)'),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: rightCtrl,
-                decoration: const InputDecoration(labelText: 'Longitude Kanan (Timur)'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              setState(() {
-                _topLat = double.tryParse(topCtrl.text) ?? _topLat;
-                _bottomLat = double.tryParse(botCtrl.text) ?? _bottomLat;
-                _leftLng = double.tryParse(leftCtrl.text) ?? _leftLng;
-                _rightLng = double.tryParse(rightCtrl.text) ?? _rightLng;
-              });
-              await _saveKalibrasi();
-              if (ctx.mounted) Navigator.pop(ctx);
-              _lokasiSayaDanZoom();
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
-      ),
-    );
-  }
+class KriteriaIpd {
+  final String kode;
+  final String nama;
+  final String satuan;
+  final int denda;
+  final bool isLosses;
 
-  Future<void> _captureScreenshotMap() async {
-    try {
-      final boundary = _mapCaptureKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
-      if (boundary == null) return;
-      final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData != null) {
-        final dir = await getTemporaryDirectory();
-        final file = File(
-          '${dir.path}/SS_Map_IPD_${DateTime.now().millisecondsSinceEpoch}.png',
-        );
-        await file.writeAsBytes(byteData.buffer.asUint8List());
-        widget.onScreenshotCaptured?.call(file.path);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Screenshot Peta tersimpan untuk Sheet 3 Excel!'),
-              backgroundColor: Color(0xFF1B5E20),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal capture peta: $e')),
-        );
-      }
-    }
-  }
+  const KriteriaIpd({
+    required this.kode,
+    required this.nama,
+    required this.satuan,
+    required this.denda,
+    this.isLosses = false,
+  });
+}
 
-  @override
-  Widget build(BuildContext context) {
-    final screenW = MediaQuery.of(context).size.width;
-    final aspect = _imgHeight / _imgWidth;
-    final canvasW = screenW;
-    final canvasH = screenW * aspect;
+const List<KriteriaIpd> kDaftarKriteria = [
+  KriteriaIpd(kode: 'brondolan', nama: 'Berondolan Tidak Dikutip', satuan: 'Butir', denda: 200, isLosses: true),
+  KriteriaIpd(kode: 'buah_mentah', nama: 'Buah Mentah Dipanen', satuan: 'Janjang', denda: 10000),
+  KriteriaIpd(kode: 'buah_tinggal_pokok', nama: 'Buah Matang Tidak Dipanen', satuan: 'Janjang', denda: 10000, isLosses: true),
+  KriteriaIpd(kode: 'buah_tinggal_piringan', nama: 'Buah Tinggal di Piringan/Pasar Pikul', satuan: 'Janjang', denda: 10000, isLosses: true),
+  KriteriaIpd(kode: 'buah_peram', nama: 'Buah Mentah Diperam/Disembunyikan', satuan: 'Janjang', denda: 10000),
+  KriteriaIpd(kode: 'tangkai_panjang', nama: 'Tangkai Panjang (> 3 cm)', satuan: 'Janjang', denda: 500),
+  KriteriaIpd(kode: 'pelepah_tidak_susun', nama: 'Pelepah Tidak Dipotong / Susun', satuan: 'Pokok', denda: 2000),
+  KriteriaIpd(kode: 'over_pruning', nama: 'Over Pruning (Songgo Kurang)', satuan: 'Pokok', denda: 5000),
+  KriteriaIpd(kode: 'pelepah_sengkleh', nama: 'Pelepah Sengkleh Tidak Diturunkan', satuan: 'Pelepah', denda: 5000),
+  KriteriaIpd(kode: 'tph_kotor', nama: 'TPH Kotor / Tanpa Alas & Nomor', satuan: 'TPH', denda: 1000),
+];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _pdfFileName ?? 'PETA BLOK PDF (AVENZA)',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.tune),
-            tooltip: 'Kalibrasi Koordinat Peta',
-            onPressed: _bukaDialogKalibrasi,
-          ),
-          IconButton(
-            icon: const Icon(Icons.folder_open),
-            tooltip: 'Import Peta PDF',
-            onPressed: _importPdfMap,
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          RepaintBoundary(
-            key: _mapCaptureKey,
-            child: Container(
-              width: double.infinity,
-              height: double.infinity,
-              color: const Color(0xFFE8EFE8),
-              child: _loadingPdf
-                  ? const Center(child: CircularProgressIndicator())
-                  : _pdfImageBytes == null
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.map_outlined,
-                                  size: 72, color: Colors.green.shade800),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'Belum Ada Peta PDF Blok Dipilih',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold, fontSize: 16),
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Ketuk tombol di bawah untuk membuka\nPeta Ancak MSM / BSP (Offline)',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.black54),
-                              ),
-                              const SizedBox(height: 16),
-                              ElevatedButton.icon(
-                                onPressed: _importPdfMap,
-                                icon: const Icon(Icons.upload_file),
-                                label: const Text('IMPORT PETA PDF'),
-                              ),
-                            ],
-                          ),
-                        )
-                      : InteractiveViewer(
-                          transformationController: _transformController,
-                          minScale: 0.5,
-                          maxScale: 12.0,
-                          boundaryMargin: const EdgeInsets.all(200),
-                          child: Center(
-                            child: SizedBox(
-                              width: canvasW,
-                              height: canvasH,
-                              child: Stack(
-                                children: [
-                                  Image.memory(
-                                    _pdfImageBytes!,
-                                    width: canvasW,
-                                    height: canvasH,
-                                    fit: BoxFit.fill,
-                                  ),
-                                  CustomPaint(
-                                    size: Size(canvasW, canvasH),
-                                    painter: _GeoMapOverlayPainter(
-                                      trackPoints: _trackPoints,
-                                      currentPos: _currentPos,
-                                      temuanList: widget.daftarTemuan,
-                                      latLngToPixel: (lat, lng) =>
-                                          _latLngToPixel(
-                                              lat, lng, canvasW, canvasH),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-            ),
-          ),
-          Positioned(
-            top: 10,
-            left: 10,
-            right: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.78),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    _isTracking ? Icons.fiber_manual_record : Icons.gps_fixed,
-                    color: _isTracking ? Colors.redAccent : Colors.greenAccent,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _currentPos != null
-                          ? 'Lat: ${_currentPos!.latitude.toStringAsFixed(6)} | Lng: ${_currentPos!.longitude.toStringAsFixed(6)} | Trek: ${_trackPoints.length} ttk'
-                          : 'Mencari sinyal satelit GPS...',
-                      style: const TextStyle(color: Colors.white, fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Positioned(
-            right: 12,
-            bottom: 88,
-            child: Column(
-              children: [
-                FloatingActionButton.small(
-                  heroTag: 'btn_zoom_in',
-                  backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF1B5E20),
-                  onPressed: _zoomIn,
-                  child: const Icon(Icons.add),
-                ),
-                const SizedBox(height: 8),
-                FloatingActionButton.small(
-                  heroTag: 'btn_zoom_out',
-                  backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF1B5E20),
-                  onPressed: _zoomOut,
-                  child: const Icon(Icons.remove),
-                ),
-                const SizedBox(height: 12),
-                FloatingActionButton(
-                  heroTag: 'btn_my_loc',
-                  backgroundColor: const Color(0xFF1B5E20),
-                  foregroundColor: Colors.white,
-                  onPressed: _lokasiSayaDanZoom,
-                  tooltip: 'Fokus & Zoom ke Lokasi Saya',
-                  child: const Icon(Icons.my_location),
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: 16,
-            child: Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _toggleTracking,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _isTracking
-                          ? Colors.red.shade700
-                          : const Color(0xFF1B5E20),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    icon: Icon(
-                        _isTracking ? Icons.stop_circle : Icons.play_arrow),
-                    label: Text(
-                      _isTracking ? 'STOP TREK' : 'TREK GPS ON',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                ElevatedButton.icon(
-                  onPressed: _captureScreenshotMap,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.amber.shade800,
-                    padding: const EdgeInsets.symmetric(
-                        vertical: 14, horizontal: 14),
-                  ),
-                  icon: const Icon(Icons.screenshot),
-                  label: const Text('SS MAP'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+class MasterDatabase {
+  String namaPt;
+  String afdeling;
+  String asisten;
+  String sheetUrl;
+  List<String> daftarBlok;
+  List<String> daftarPemanen;
+  List<String> daftarMandor;
+
+  MasterDatabase({
+    this.namaPt = 'PT KENCANA AGRI - PLASMA WANGGARASI',
+    this.afdeling = 'AFDELING BSP (PT. STN)',
+    this.asisten = 'Bro Sukri',
+    this.sheetUrl = '',
+    List<String>? daftarBlok,
+    List<String>? daftarPemanen,
+    List<String>? daftarMandor,
+  })  : daftarBlok = daftarBlok ?? ['A01', 'A02', 'B01', 'B02'],
+        daftarPemanen = daftarPemanen ?? ['Pemanen 1', 'Pemanen 2'],
+        daftarMandor = daftarMandor ?? ['Mandor 1'];
+
+  Map<String, dynamic> toJson() => {
+        'namaPt': namaPt,
+        'afdeling': afdeling,
+        'asisten': asisten,
+        'sheetUrl': sheetUrl,
+        'daftarBlok': daftarBlok,
+        'daftarPemanen': daftarPemanen,
+        'daftarMandor': daftarMandor,
+      };
+
+  factory MasterDatabase.fromJson(Map<String, dynamic> json) => MasterDatabase(
+        namaPt: json['namaPt'] ?? 'PT KENCANA AGRI - PLASMA WANGGARASI',
+        afdeling: json['afdeling'] ?? 'AFDELING BSP (PT. STN)',
+        asisten: json['asisten'] ?? 'Bro Sukri',
+        sheetUrl: json['sheetUrl'] ?? '',
+        daftarBlok: List<String>.from(json['daftarBlok'] ?? ['A01']),
+        daftarPemanen: List<String>.from(json['daftarPemanen'] ?? ['Pemanen 1']),
+        daftarMandor: List<String>.from(json['daftarMandor'] ?? ['Mandor 1']),
+      );
+
+  String exportString() => base64Encode(utf8.encode(jsonEncode(toJson())));
+
+  static MasterDatabase importString(String raw) {
+    final clean = raw.trim().replaceAll('MASTER_IPD:', '').trim();
+    final decoded = utf8.decode(base64Decode(clean));
+    return MasterDatabase.fromJson(jsonDecode(decoded));
   }
 }
 
-class _GeoMapOverlayPainter extends CustomPainter {
-  final List<Position> trackPoints;
-  final Position? currentPos;
-  final List<InspeksiItem> temuanList;
-  final Offset Function(double lat, double lng) latLngToPixel;
+class InspeksiItem {
+  final String id;
+  final String tanggal;
+  final String blok;
+  final String pemanen;
+  final String mandor;
+  final int pokokSampel;
+  final double bjr;
+  final double? lat;
+  final double? lng;
+  final Map<String, int> temuan;
+  final List<String> fotoPaths;
 
-  _GeoMapOverlayPainter({
-    required this.trackPoints,
-    required this.currentPos,
-    required this.temuanList,
-    required this.latLngToPixel,
+  InspeksiItem({
+    required this.id,
+    required this.tanggal,
+    required this.blok,
+    required this.pemanen,
+    required this.mandor,
+    required this.pokokSampel,
+    required this.bjr,
+    this.lat,
+    this.lng,
+    required this.temuan,
+    required this.fotoPaths,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (trackPoints.length > 1) {
-      final trackPaint = Paint()
-        ..color = Colors.blueAccent
-        ..strokeWidth = 2.5
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-
-      final path = Path();
-      for (int i = 0; i < trackPoints.length; i++) {
-        final pt =
-            latLngToPixel(trackPoints[i].latitude, trackPoints[i].longitude);
-        if (i == 0) {
-          path.moveTo(pt.dx, pt.dy);
-        } else {
-          path.lineTo(pt.dx, pt.dy);
-        }
-      }
-      canvas.drawPath(path, trackPaint);
+  int get totalDenda {
+    int total = 0;
+    for (var k in kDaftarKriteria) {
+      total += (temuan[k.kode] ?? 0) * k.denda;
     }
-
-    for (final item in temuanList) {
-      final double? lat = item.lat;
-      final double? lng = item.lng;
-      if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
-      final pinOffset = latLngToPixel(lat, lng);
-
-      Color pinColor = Colors.amber.shade700;
-      if (item.totalDenda >= 20000) {
-        pinColor = Colors.red.shade700;
-      } else if (item.totalDenda > 0) {
-        pinColor = Colors.orange.shade800;
-      }
-
-      canvas.drawCircle(pinOffset, 6.5, Paint()..color = pinColor);
-      canvas.drawCircle(
-        pinOffset,
-        6.5,
-        Paint()
-          ..color = Colors.white
-          ..strokeWidth = 1.5
-          ..style = PaintingStyle.stroke,
-      );
-    }
-
-    if (currentPos != null) {
-      final myOffset =
-          latLngToPixel(currentPos!.latitude, currentPos!.longitude);
-      canvas.drawCircle(
-          myOffset, 15, Paint()..color = Colors.blue.withOpacity(0.25));
-      canvas.drawCircle(myOffset, 5.5, Paint()..color = Colors.blue.shade700);
-      canvas.drawCircle(
-        myOffset,
-        5.5,
-        Paint()
-          ..color = Colors.white
-          ..strokeWidth = 1.8
-          ..style = PaintingStyle.stroke,
-      );
-    }
+    return total;
   }
 
-  @override
-  bool shouldRepaint(covariant _GeoMapOverlayPainter oldDelegate) => true;
+  double get estimasiLossesKg {
+    final brondolan = (temuan['brondolan'] ?? 0) * 0.015;
+    final janjangTinggal = ((temuan['buah_tinggal_pokok'] ?? 0) +
+            (temuan['buah_tinggal_piringan'] ?? 0)) *
+        bjr;
+    return brondolan + janjangTinggal;
+  }
+
+  String get kategoriMutu {
+    if (totalDenda == 0 && estimasiLossesKg == 0) return 'SANGAT BAIK';
+    if (totalDenda <= 10000) return 'BAIK';
+    if (totalDenda <= 30000) return 'PERLU PEMBINAAN';
+    return 'KRITIS / SP';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'tanggal': tanggal,
+        'blok': blok,
+        'pemanen': pemanen,
+        'mandor': mandor,
+        'pokokSampel': pokokSampel,
+        'bjr': bjr,
+        'lat': lat,
+        'lng': lng,
+        'temuan': temuan,
+        'fotoPaths': fotoPaths,
+      };
+
+  factory InspeksiItem.fromJson(Map<String, dynamic> json) => InspeksiItem(
+        id: json['id'] ?? '',
+        tanggal: json['tanggal'] ?? '',
+        blok: json['blok'] ?? '',
+        pemanen: json['pemanen'] ?? '',
+        mandor: json['mandor'] ?? '',
+        pokokSampel: json['pokokSampel'] ?? 10,
+        bjr: (json['bjr'] ?? 15.0).toDouble(),
+        lat: (json['lat'] as num?)?.toDouble(),
+        lng: (json['lng'] as num?)?.toDouble(),
+        temuan: Map<String, int>.from(json['temuan'] ?? {}),
+        fotoPaths: List<String>.from(json['fotoPaths'] ?? []),
+      );
 }
