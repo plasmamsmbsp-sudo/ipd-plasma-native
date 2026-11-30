@@ -127,7 +127,7 @@ class ExcelService {
     for (var it in items) {
       sheet1.appendRow([
         TextCellValue('Pemanen: ${it.pemanen} | Blok: ${it.blok}'),
-        TextCellValue('Mandor: ${it.mandor}'),
+        TextCellValue('Mandor: ${it.mandor} | Kerani: ${it.kerani}'),
         TextCellValue('BJR: ${it.bjr} Kg'),
         TextCellValue('Pokok: ${it.pokokSampel}'),
       ]);
@@ -179,6 +179,7 @@ class ExcelService {
       TextCellValue('File Foto / Status Bukti'),
     ]);
 
+    final filesToShare = <XFile>[];
     int noFoto = 1;
     for (var it in items) {
       final latStr = (it.lat ?? 0.0).toStringAsFixed(6);
@@ -197,8 +198,11 @@ class ExcelService {
             IntCellValue(noFoto++),
             TextCellValue('${it.blok} - ${it.pemanen}'),
             TextCellValue('$latStr, $lngStr'),
-            TextCellValue('Tersimpan: $fileName'),
+            TextCellValue('Terlampir: $fileName'),
           ]);
+          if (File(path).existsSync()) {
+            filesToShare.add(XFile(path));
+          }
         }
       }
     }
@@ -258,14 +262,15 @@ class ExcelService {
         ..createSync(recursive: true)
         ..writeAsBytesSync(fileBytes);
 
-      final filesToShare = <XFile>[XFile(file.path)];
+      final allShare = <XFile>[XFile(file.path), ...filesToShare];
       if (mapScreenshotPath != null && File(mapScreenshotPath).existsSync()) {
-        filesToShare.add(XFile(mapScreenshotPath));
+        allShare.add(XFile(mapScreenshotPath));
       }
 
       await Share.shareXFiles(
-        filesToShare,
+        allShare,
         text: '*REKAPITULASI IPD PLASMA WANGGARASI*\n'
+            'PT: ${master.namaPt}\n'
             'Afdeling: ${master.afdeling}\n'
             'Total Sampel: ${items.length} Ancak\n'
             'Total Losses: ${grandLosses.toStringAsFixed(2)} Kg\n'
