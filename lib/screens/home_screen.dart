@@ -21,7 +21,6 @@ class _HomeScreenState extends State<HomeScreen> {
   MasterDatabase _master = MasterDatabase();
   List<InspeksiItem> _riwayat = [];
 
-  // Nilai Terpilih dari Kotak Pilihan (Dropdown)
   String _selectedPt = 'PT KENCANA AGRI - PLASMA WANGGARASI';
   String _selectedAfdeling = 'AFDELING PLASMA BSP';
   String _selectedBlok = 'A01';
@@ -195,8 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
   }
-
-  void _kirimRekapWhatsApp() {
+    void _kirimRekapWhatsApp() {
     if (_riwayat.isEmpty) return;
 
     int grandDenda = 0;
@@ -255,7 +253,8 @@ class _HomeScreenState extends State<HomeScreen> {
       onChanged: onChanged,
     );
   }
-    @override
+
+  @override
   Widget build(BuildContext context) {
     final pages = [
       _buildTabInspeksi(),
@@ -328,16 +327,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ===========================================================================
-  // TAB 1: INPUT INSPEKSI (KOTAK PILIHAN DROPDOWN + BERONDOLAN KETIK & +-)
-  // ===========================================================================
   Widget _buildTabInspeksi() {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Kop Logo Perusahaan Elegan
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -417,9 +412,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
-          // Kartu Kotak Pilihan Dropdown (Tanpa Ketik Manual)
-          Card(
+                   Card(
             elevation: 1,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -688,11 +681,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
-  // ===========================================================================
-  // TAB 3: DASHBOARD REKAPITULASI & PENGATURAN MASTER DATABASE
-  // ===========================================================================
-  Widget _buildTabRekapDanMaster() {
+    Widget _buildTabRekapDanMaster() {
     int grandDenda = 0;
     double grandLosses = 0;
     for (var it in _riwayat) {
@@ -718,7 +707,6 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Kartu Ringkasan Total Rekap
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -771,7 +759,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Tombol Ekspor Excel 3 Sheet, WA & Sync Sheets
           Row(
             children: [
               Expanded(
@@ -784,7 +771,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             mapScreenshotPath: _lastMapScreenshotPath,
                           ),
                   style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.teal.shade800)
+                      backgroundColor: Colors.teal.shade800),
                   icon: const Icon(Icons.table_chart, size: 18),
                   label: const Text('Excel 3 Sheet',
                       style: TextStyle(fontSize: 12)),
