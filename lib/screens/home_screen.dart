@@ -271,7 +271,8 @@ class _HomeScreenState extends State<HomeScreen> {
     bool isLosses = false;
     int selectedColor = 0xFFD32F2F;
 
-    final List> pilihanWarna = [
+    final pilihanWarna = [
+      
       {'nama': 'Merah', 'hex': 0xFFD32F2F},
       {'nama': 'Oranye', 'hex': 0xFFF57C00},
       {'nama': 'Kuning', 'hex': 0xFFFBC02D},
