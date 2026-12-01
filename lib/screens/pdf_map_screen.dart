@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,11 +15,13 @@ import '../models/ipd_models.dart';
 
 class PdfMapView extends StatefulWidget {
   final List<InspeksiItem> daftarTemuan;
+  final List<KriteriaIpd> daftarKriteria;
   final Function(String screenshotPath)? onScreenshotCaptured;
 
   const PdfMapView({
     super.key,
     required this.daftarTemuan,
+    required this.daftarKriteria,
     this.onScreenshotCaptured,
   });
 
@@ -28,10 +32,12 @@ class PdfMapView extends StatefulWidget {
 class _PdfMapViewState extends State<PdfMapView> {
   final GlobalKey _mapCaptureKey = GlobalKey();
   final TransformationController _transformController = TransformationController();
+  final MapController _satMapController = MapController();
 
+  bool _isSatelliteMode = false;
   Uint8List? _pdfImageBytes;
-  double _imgWidth = 1000;
-  double _imgHeight = 700;
+  double _pdfOriginalWidth = 1000;
+  double _pdfOriginalHeight = 700;
   String? _pdfFileName;
   bool _loadingPdf = false;
   bool _showKalibrasiPanel = false;
@@ -131,10 +137,11 @@ class _PdfMapViewState extends State<PdfMapView> {
 
         if (pageImage != null && mounted) {
           setState(() {
+            _isSatelliteMode = false;
             _pdfFileName = result.files.single.name;
             _pdfImageBytes = pageImage.bytes;
-            _imgWidth = pageImage.width!.toDouble();
-            _imgHeight = pageImage.height!.toDouble();
+            _pdfOriginalWidth = pageImage.width!.toDouble();
+            _pdfOriginalHeight = pageImage.height!.toDouble();
           });
           Future.delayed(const Duration(milliseconds: 250), _lokasiSayaDanZoom);
         }
@@ -150,13 +157,53 @@ class _PdfMapViewState extends State<PdfMapView> {
     }
   }
 
+  Color _getWarnaPinTemuan(InspeksiItem item) {
+    // Prioritas warna berdasarkan jenis temuan sesuai kriteria SOP
+    if ((item.temuan['buah_mentah'] ?? 0) > 0 ||
+        (item.temuan['buah_peram'] ?? 0) > 0) {
+      return const Color(0xFFD32F2F); // Merah: Buah Mentah
+    }
+    if ((item.temuan['buah_tinggal_pokok'] ?? 0) > 0 ||
+        (item.temuan['buah_tinggal_piringan'] ?? 0) > 0) {
+      return const Color(0xFFF57C00); // Oranye: Buah Tinggal
+    }
+    if ((item.temuan['brondolan'] ?? 0) > 0) {
+      return const Color(0xFFFBC02D); // Kuning: Berondolan Tidak Kutip
+    }
+    if ((item.temuan['pelepah_tidak_susun'] ?? 0) > 0) {
+      return const Color(0xFF7B1FA2); // Ungu: Pelepah Tidak Susun
+    }
+    if ((item.temuan['pelepah_sengkleh'] ?? 0) > 0) {
+      return const Color(0xFF1976D2); // Biru: Pelepah Sengkleh
+    }
+    if ((item.temuan['over_pruning'] ?? 0) > 0) {
+      return const Color(0xFF5D4037); // Cokelat: Over Pruning
+    }
+    for (final k in widget.daftarKriteria) {
+      if ((item.temuan[k.kode] ?? 0) > 0) {
+        return k.color;
+      }
+    }
+    return const Color(0xFF2E7D32); // Hijau: Bersih
+  }
+
+  String _getLabelTemuanDominan(InspeksiItem item) {
+    final List<String> daftar = [];
+    for (final k in widget.daftarKriteria) {
+      final qty = item.temuan[k.kode] ?? 0;
+      if (qty > 0) {
+        daftar.add('${k.nama}: $qty ${k.satuan}');
+      }
+    }
+    return daftar.isEmpty ? 'Ancak Bersih (0 Temuan)' : daftar.join('\n');
+  }
+
   Offset _latLngToPixel(double lat, double lng, double canvasW, double canvasH) {
     final normX = ((lng - _leftLng) / (_rightLng - _leftLng)).clamp(0.01, 0.99);
     final normY = ((_topLat - lat) / (_topLat - _bottomLat)).clamp(0.01, 0.99);
     return Offset(normX * canvasW, normY * canvasH);
   }
-
-  void _toggleTracking() {
+    void _toggleTracking() {
     if (_isTracking) {
       _gpsSub?.cancel();
       setState(() => _isTracking = false);
@@ -187,13 +234,23 @@ class _PdfMapViewState extends State<PdfMapView> {
   }
 
   void _zoomIn() {
+    if (_isSatelliteMode) {
+      final zoom = _satMapController.camera.zoom + 1.0;
+      _satMapController.move(_satMapController.camera.center, zoom.clamp(3.0, 19.0));
+      return;
+    }
     final current = _transformController.value.clone();
-    if (current.getMaxScaleOnAxis() < 12.0) {
+    if (current.getMaxScaleOnAxis() < 14.0) {
       _transformController.value = current..scale(1.35);
     }
   }
 
   void _zoomOut() {
+    if (_isSatelliteMode) {
+      final zoom = _satMapController.camera.zoom - 1.0;
+      _satMapController.move(_satMapController.camera.center, zoom.clamp(3.0, 19.0));
+      return;
+    }
     final current = _transformController.value.clone();
     if (current.getMaxScaleOnAxis() > 0.5) {
       _transformController.value = current..scale(0.75);
@@ -204,8 +261,16 @@ class _PdfMapViewState extends State<PdfMapView> {
     await _initGps();
     if (!mounted || _currentPos == null) return;
 
+    if (_isSatelliteMode) {
+      _satMapController.move(
+        LatLng(_currentPos!.latitude, _currentPos!.longitude),
+        17.0,
+      );
+      return;
+    }
+
     final viewSize = MediaQuery.of(context).size;
-    final aspect = _imgHeight / _imgWidth;
+    final aspect = _pdfOriginalHeight / _pdfOriginalWidth;
     final canvasW = viewSize.width;
     final canvasH = viewSize.width * aspect;
 
@@ -245,7 +310,7 @@ class _PdfMapViewState extends State<PdfMapView> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Screenshot Peta tersimpan untuk Sheet 3 Excel!'),
-              backgroundColor: Color(0xFF1B5E20),
+              backgroundColor: Color(0xFF0E4D1B),
             ),
           );
         }
@@ -253,106 +318,260 @@ class _PdfMapViewState extends State<PdfMapView> {
     } catch (_) {}
   }
 
-  @override
+  void _tampilkanDetailPin(InspeksiItem item) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.location_on, color: _getWarnaPinTemuan(item)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${item.pemanen} • Blok ${item.blok}',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Tanggal: ${item.tanggal}', style: const TextStyle(fontSize: 12)),
+            Text(
+              'GPS: ${(item.lat ?? 0).toStringAsFixed(6)}, ${(item.lng ?? 0).toStringAsFixed(6)}',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+            const Divider(),
+            Text(
+              _getLabelTemuanDominan(item),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Total Denda: Rp ${item.hitungTotalDenda(widget.daftarKriteria)}',
+              style: const TextStyle(
+                  fontWeight: FontWeight.bold, color: Color(0xFFB71C1C)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+    @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
-    final aspect = _imgHeight / _imgWidth;
+    final aspect = _pdfOriginalHeight / _pdfOriginalWidth;
     final canvasW = screenW;
     final canvasH = screenW * aspect;
 
+    final validTemuan = widget.daftarTemuan
+        .where((e) => e.lat != null && e.lng != null && (e.lat != 0 || e.lng != 0))
+        .toList();
+
     return Stack(
       children: [
-        // 1. Kanvas Peta PDF + Overlay Trek & Pin Temuan
+        // 1. KANVAS UTAMA (PETA PDF 1:1 ATAU GOOGLE SATELIT)
         RepaintBoundary(
           key: _mapCaptureKey,
           child: Container(
             width: double.infinity,
             height: double.infinity,
-            color: const Color(0xFFE6ECE6),
-            child: _loadingPdf
-                ? const Center(child: CircularProgressIndicator())
-                : _pdfImageBytes == null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(20),
+            color: const Color(0xFFE5ECE5),
+            child: _isSatelliteMode
+                ? FlutterMap(
+                    mapController: _satMapController,
+                    options: MapOptions(
+                      initialCenter: _currentPos != null
+                          ? LatLng(_currentPos!.latitude, _currentPos!.longitude)
+                          : const LatLng(0.545000, 121.710000),
+                      initialZoom: 16.0,
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                        userAgentPackageName: 'com.kencana.ipd_plasma',
+                      ),
+                      if (_trackPoints.length > 1)
+                        PolylineLayer(
+                          polylines: [
+                            Polyline(
+                              points: _trackPoints
+                                  .map((p) => LatLng(p.latitude, p.longitude))
+                                  .toList(),
+                              color: Colors.cyanAccent,
+                              strokeWidth: 3.5,
+                            ),
+                          ],
+                        ),
+                      MarkerLayer(
+                        markers: [
+                          ...validTemuan.map((item) {
+                            final pinColor = _getWarnaPinTemuan(item);
+                            return Marker(
+                              point: LatLng(item.lat!, item.lng!),
+                              width: 34,
+                              height: 34,
+                              child: GestureDetector(
+                                onTap: () => _tampilkanDetailPin(item),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: pinColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: Colors.white, width: 2.2),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                          color: Colors.black45, blurRadius: 4)
+                                    ],
+                                  ),
+                                  child: const Icon(Icons.flag,
+                                      color: Colors.white, size: 17),
+                                ),
+                              ),
+                            );
+                          }),
+                          if (_currentPos != null)
+                            Marker(
+                              point: LatLng(_currentPos!.latitude,
+                                  _currentPos!.longitude),
+                              width: 24,
+                              height: 24,
+                              child: Container(
                                 decoration: BoxDecoration(
-                                  color: Colors.white,
+                                  color: Colors.blueAccent,
                                   shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withOpacity(0.08),
-                                      blurRadius: 12,
+                                  border: Border.all(
+                                      color: Colors.white, width: 2.5),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  )
+                : _loadingPdf
+                    ? const Center(child: CircularProgressIndicator())
+                    : _pdfImageBytes == null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(22),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.08),
+                                          blurRadius: 14,
+                                        ),
+                                      ],
                                     ),
+                                    child: const Icon(Icons.map_rounded,
+                                        size: 64, color: Color(0xFF0E4D1B)),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  const Text(
+                                    'KANVAS PETA BLOK (PDF & SATELIT)',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Impor file Peta.PDF untuk kanvas ukuran asli PDF dengan auto-plot pin warna per jenis temuan, atau beralih ke Google Satelit.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        color: Colors.black54, fontSize: 12),
+                                  ),
+                                  const SizedBox(height: 18),
+                                  ElevatedButton.icon(
+                                    onPressed: _importPdfMap,
+                                    icon: const Icon(Icons.upload_file),
+                                    label: const Text('IMPOR FILE PETA.PDF'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : InteractiveViewer(
+                            transformationController: _transformController,
+                            minScale: 0.5,
+                            maxScale: 16.0,
+                            boundaryMargin: const EdgeInsets.all(260),
+                            child: Center(
+                              child: SizedBox(
+                                width: canvasW,
+                                height: canvasH,
+                                child: Stack(
+                                  children: [
+                                    Image.memory(
+                                      _pdfImageBytes!,
+                                      width: canvasW,
+                                      height: canvasH,
+                                      fit: BoxFit.fill,
+                                    ),
+                                    CustomPaint(
+                                      size: Size(canvasW, canvasH),
+                                      painter: _PdfTrackPainter(
+                                        trackPoints: _trackPoints,
+                                        currentPos: _currentPos,
+                                        latLngToPixel: (lat, lng) =>
+                                            _latLngToPixel(
+                                                lat, lng, canvasW, canvasH),
+                                      ),
+                                    ),
+                                    ...validTemuan.map((item) {
+                                      final pt = _latLngToPixel(
+                                          item.lat!, item.lng!, canvasW, canvasH);
+                                      final pinColor = _getWarnaPinTemuan(item);
+                                      return Positioned(
+                                        left: pt.dx - 11,
+                                        top: pt.dy - 11,
+                                        child: GestureDetector(
+                                          onTap: () =>
+                                              _tampilkanDetailPin(item),
+                                          child: Container(
+                                            width: 22,
+                                            height: 22,
+                                            decoration: BoxDecoration(
+                                              color: pinColor,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                  color: Colors.white,
+                                                  width: 1.8),
+                                              boxShadow: const [
+                                                BoxShadow(
+                                                    color: Colors.black45,
+                                                    blurRadius: 3)
+                                              ],
+                                            ),
+                                            child: const Icon(Icons.place,
+                                                color: Colors.white, size: 13),
+                                          ),
+                                        ),
+                                      );
+                                    }),
                                   ],
                                 ),
-                                child: const Icon(Icons.map_rounded,
-                                    size: 64, color: Color(0xFF1B5E20)),
                               ),
-                              const SizedBox(height: 16),
-                              const Text(
-                                'PETA KERJA BLOK (AVENZA MODE)',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold, fontSize: 16),
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Import file PDF Peta Ancak MSM / BSP untuk melihat posisi GPS, merekam trek, & menandai titik temuan',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: Colors.black54, fontSize: 12),
-                              ),
-                              const SizedBox(height: 18),
-                              ElevatedButton.icon(
-                                onPressed: _importPdfMap,
-                                icon: const Icon(Icons.upload_file),
-                                label: const Text('IMPORT FILE PETA PDF'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : InteractiveViewer(
-                        transformationController: _transformController,
-                        minScale: 0.5,
-                        maxScale: 14.0,
-                        boundaryMargin: const EdgeInsets.all(240),
-                        child: Center(
-                          child: SizedBox(
-                            width: canvasW,
-                            height: canvasH,
-                            child: Stack(
-                              children: [
-                                Image.memory(
-                                  _pdfImageBytes!,
-                                  width: canvasW,
-                                  height: canvasH,
-                                  fit: BoxFit.fill,
-                                ),
-                                CustomPaint(
-                                  size: Size(canvasW, canvasH),
-                                  painter: _GeoMapOverlayPainter(
-                                    trackPoints: _trackPoints,
-                                    currentPos: _currentPos,
-                                    temuanList: widget.daftarTemuan,
-                                    latLngToPixel: (lat, lng) =>
-                                        _latLngToPixel(
-                                            lat, lng, canvasW, canvasH),
-                                  ),
-                                ),
-                              ],
                             ),
                           ),
-                        ),
-                      ),
           ),
         ),
-
-        // 2. Bar Status Koordinat + Tombol Import PDF & Kalibrasi Terpadu di Atas
+                // 2. HEADER KONTROL PETA + SWITCH PDF/SATELIT + KALIBRASI
         Positioned(
           top: 10,
           left: 10,
@@ -363,8 +582,11 @@ class _PdfMapViewState extends State<PdfMapView> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.82),
-                  borderRadius: BorderRadius.circular(12),
+                  color: const Color(0xFF0B3D14).withOpacity(0.92),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black26, blurRadius: 6)
+                  ],
                 ),
                 child: Row(
                   children: [
@@ -382,7 +604,9 @@ class _PdfMapViewState extends State<PdfMapView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _pdfFileName ?? 'Belum ada PDF dipilih',
+                            _isSatelliteMode
+                                ? 'GOOGLE SATELIT HYBRID'
+                                : (_pdfFileName ?? 'Kanvas Peta.PDF'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -393,18 +617,45 @@ class _PdfMapViewState extends State<PdfMapView> {
                           ),
                           Text(
                             _currentPos != null
-                                ? '${_currentPos!.latitude.toStringAsFixed(6)}, ${_currentPos!.longitude.toStringAsFixed(6)} • Trek: ${_trackPoints.length} ttk'
-                                : 'Mencari sinyal satelit GPS...',
+                                ? '${_currentPos!.latitude.toStringAsFixed(6)}, ${_currentPos!.longitude.toStringAsFixed(6)}'
+                                : 'Mencari GPS...',
                             style: const TextStyle(
                                 color: Colors.white, fontSize: 10),
                           ),
                         ],
                       ),
                     ),
+                    // Tombol Switch PDF <-> Satelit
+                    InkWell(
+                      onTap: () {
+                        setState(() {
+                          _isSatelliteMode = !_isSatelliteMode;
+                        });
+                        Future.delayed(const Duration(milliseconds: 200),
+                            _lokasiSayaDanZoom);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _isSatelliteMode ? 'Ke PDF' : 'Satelit',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
                     IconButton(
                       icon: const Icon(Icons.folder_open,
                           color: Colors.white, size: 20),
-                      tooltip: 'Ganti / Import PDF',
+                      tooltip: 'Impor Peta.PDF',
                       onPressed: _importPdfMap,
                       constraints: const BoxConstraints(),
                       padding: const EdgeInsets.all(6),
@@ -415,7 +666,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                         color: Colors.amberAccent,
                         size: 20,
                       ),
-                      tooltip: 'Panel Kalibrasi Peta',
+                      tooltip: 'Kalibrasi Lokasi',
                       onPressed: () {
                         setState(() {
                           _showKalibrasiPanel = !_showKalibrasiPanel;
@@ -428,21 +679,40 @@ class _PdfMapViewState extends State<PdfMapView> {
                 ),
               ),
 
-              // Panel Kalibrasi Terpadu (Muncul Langsung di Layar Peta Tanpa Pindah Halaman)
+              // Legenda Warna Pin Temuan Otomatis
+              Container(
+                margin: const EdgeInsets.only(top: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.92),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _legendDot(const Color(0xFFD32F2F), 'Mentah'),
+                      _legendDot(const Color(0xFFF57C00), 'Tinggal'),
+                      _legendDot(const Color(0xFFFBC02D), 'Brondolan'),
+                      _legendDot(const Color(0xFF7B1FA2), 'Pelepah'),
+                      _legendDot(const Color(0xFF1976D2), 'Sengkleh'),
+                      _legendDot(const Color(0xFF5D4037), 'OverPrun'),
+                      _legendDot(const Color(0xFF2E7D32), 'Bersih'),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Panel Kalibrasi Lokasi & Titik Peta
               if (_showKalibrasiPanel)
                 Container(
                   margin: const EdgeInsets.only(top: 6),
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.96),
+                    color: Colors.white.withOpacity(0.97),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF1B5E20)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.15),
-                        blurRadius: 8,
-                      ),
-                    ],
+                    border: Border.all(color: const Color(0xFF0E4D1B)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -451,11 +721,11 @@ class _PdfMapViewState extends State<PdfMapView> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text(
-                            'KALIBRASI KOORDINAT PETA PDF',
+                            'KALIBRASI BATAS PETA.PDF',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 11,
-                              color: Color(0xFF1B5E20),
+                              color: Color(0xFF0E4D1B),
                             ),
                           ),
                           if (_currentPos != null)
@@ -520,7 +790,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                             ),
                           ),
                           const SizedBox(width: 6),
-     Expanded(
+                          Expanded(
                             child: TextField(
                               controller: _rightCtrl,
                               style: const TextStyle(fontSize: 11),
@@ -563,41 +833,40 @@ class _PdfMapViewState extends State<PdfMapView> {
           ),
         ),
 
-        // 3. Tombol Zoom In (+), Zoom Out (-), & Lokasi Saya (Target)
+        // 3. TOMBOL ZOOM & LOKASI SAYA
         Positioned(
           right: 12,
           bottom: 84,
           child: Column(
             children: [
               FloatingActionButton.small(
-                heroTag: 'btn_zoom_in_tab',
+                heroTag: 'btn_zoom_in_pro',
                 backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF1B5E20),
+                foregroundColor: const Color(0xFF0E4D1B),
                 onPressed: _zoomIn,
                 child: const Icon(Icons.add),
               ),
               const SizedBox(height: 6),
               FloatingActionButton.small(
-                heroTag: 'btn_zoom_out_tab',
+                heroTag: 'btn_zoom_out_pro',
                 backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF1B5E20),
+                foregroundColor: const Color(0xFF0E4D1B),
                 onPressed: _zoomOut,
                 child: const Icon(Icons.remove),
               ),
               const SizedBox(height: 10),
               FloatingActionButton(
-                heroTag: 'btn_my_loc_tab',
-                backgroundColor: const Color(0xFF1B5E20),
+                heroTag: 'btn_my_loc_pro',
+                backgroundColor: const Color(0xFF0E4D1B),
                 foregroundColor: Colors.white,
                 onPressed: _lokasiSayaDanZoom,
-                tooltip: 'Zoom ke Lokasi Saya',
                 child: const Icon(Icons.my_location),
               ),
             ],
           ),
         ),
 
-        // 4. Tombol Rekam Trek ON/STOP & Screenshot Map
+        // 4. TOMBOL REKAM TREK ON/STOP & SS MAP
         Positioned(
           left: 12,
           right: 12,
@@ -610,8 +879,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _isTracking
                         ? Colors.red.shade700
-                        : const Color(0xFF1B5E20),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
+                        : const Color(0xFF0E4D1B),
                   ),
                   icon:
                       Icon(_isTracking ? Icons.stop_circle : Icons.play_arrow),
@@ -626,8 +894,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                 onPressed: _captureScreenshotMap,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.amber.shade800,
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
                 ),
                 icon: const Icon(Icons.screenshot),
                 label: const Text('SS MAP'),
@@ -638,18 +904,36 @@ class _PdfMapViewState extends State<PdfMapView> {
       ],
     );
   }
+
+  Widget _legendDot(Color color, String label) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+  }
 }
 
-class _GeoMapOverlayPainter extends CustomPainter {
+class _PdfTrackPainter extends CustomPainter {
   final List<Position> trackPoints;
   final Position? currentPos;
-  final List<InspeksiItem> temuanList;
   final Offset Function(double lat, double lng) latLngToPixel;
 
-  _GeoMapOverlayPainter({
+  _PdfTrackPainter({
     required this.trackPoints,
     required this.currentPos,
-    required this.temuanList,
     required this.latLngToPixel,
   });
 
@@ -675,30 +959,6 @@ class _GeoMapOverlayPainter extends CustomPainter {
       canvas.drawPath(path, trackPaint);
     }
 
-    for (final item in temuanList) {
-      final double? lat = item.lat;
-      final double? lng = item.lng;
-      if (lat == null || lng == null || (lat == 0 && lng == 0)) continue;
-      final pinOffset = latLngToPixel(lat, lng);
-
-      Color pinColor = Colors.amber.shade700;
-      if (item.totalDenda >= 20000) {
-        pinColor = Colors.red.shade700;
-      } else if (item.totalDenda > 0) {
-        pinColor = Colors.orange.shade800;
-      }
-
-      canvas.drawCircle(pinOffset, 6.5, Paint()..color = pinColor);
-      canvas.drawCircle(
-        pinOffset,
-        6.5,
-        Paint()
-          ..color = Colors.white
-          ..strokeWidth = 1.5
-          ..style = PaintingStyle.stroke,
-      );
-    }
-
     if (currentPos != null) {
       final myOffset =
           latLngToPixel(currentPos!.latitude, currentPos!.longitude);
@@ -717,5 +977,5 @@ class _GeoMapOverlayPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _GeoMapOverlayPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _PdfTrackPainter oldDelegate) => true;
 }
