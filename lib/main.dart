@@ -9,6 +9,12 @@ void main() async {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+    ),
+  );
   runApp(const IpdPlasmaApp());
 }
 
@@ -22,45 +28,58 @@ class IpdPlasmaApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
+        fontFamily: 'Roboto',
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1B5E20),
-          primary: const Color(0xFF1B5E20),
+          seedColor: const Color(0xFF0E4D1B),
+          primary: const Color(0xFF0E4D1B),
           secondary: const Color(0xFF2E7D32),
-          surface: const Color(0xFFF2F5F2),
+          tertiary: const Color(0xFFD4AF37),
+          surface: const Color(0xFFF3F6F3),
         ),
+        scaffoldBackgroundColor: const Color(0xFFF3F6F3),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF1B5E20),
+          backgroundColor: Color(0xFF0B3D14),
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: true,
         ),
+        cardTheme: CardTheme(
+          color: Colors.white,
+          elevation: 2,
+          shadowColor: Colors.black.withOpacity(0.08),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF1B5E20),
+            backgroundColor: const Color(0xFF0E4D1B),
             foregroundColor: Colors.white,
-            elevation: 2,
+            elevation: 3,
+            shadowColor: const Color(0xFF0E4D1B).withOpacity(0.35),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
             ),
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: Colors.white,
+          fillColor: const Color(0xFFF9FBF9),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.grey.shade300),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: Colors.grey.shade300),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Color(0xFF1B5E20), width: 2),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF0E4D1B), width: 1.8),
           ),
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         ),
       ),
       home: const BootSplashScreen(),
@@ -86,7 +105,7 @@ class _BootSplashScreenState extends State<BootSplashScreen>
     super.initState();
     _animCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 1300),
     );
     _scaleAnim = Tween<double>(begin: 0.72, end: 1.0).animate(
       CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutBack),
@@ -97,11 +116,11 @@ class _BootSplashScreenState extends State<BootSplashScreen>
 
     _animCtrl.forward();
 
-    Timer(const Duration(milliseconds: 2600), () {
+    Timer(const Duration(milliseconds: 2400), () {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          transitionDuration: const Duration(milliseconds: 500),
+          transitionDuration: const Duration(milliseconds: 450),
           pageBuilder: (_, __, ___) => const HomeScreen(),
           transitionsBuilder: (_, anim, __, child) =>
               FadeTransition(opacity: anim, child: child),
@@ -123,12 +142,12 @@ class _BootSplashScreenState extends State<BootSplashScreen>
         width: double.infinity,
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
             colors: [
-              Color(0xFF0D3B12),
-              Color(0xFF1B5E20),
-              Color(0xFF2E7D32),
+              Color(0xFF07290D),
+              Color(0xFF0E4D1B),
+              Color(0xFF1E6B2D),
             ],
           ),
         ),
@@ -143,14 +162,18 @@ class _BootSplashScreenState extends State<BootSplashScreen>
                   child: Column(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(18),
+                        padding: const EdgeInsets.all(20),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFFD4AF37),
+                            width: 3,
+                          ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.28),
-                              blurRadius: 24,
+                              color: Colors.black.withOpacity(0.32),
+                              blurRadius: 28,
                               spreadRadius: 4,
                             ),
                           ],
@@ -158,13 +181,13 @@ class _BootSplashScreenState extends State<BootSplashScreen>
                         child: ClipOval(
                           child: Image.asset(
                             'assets/images/logo_kencana.png',
-                            width: 115,
-                            height: 115,
+                            width: 112,
+                            height: 112,
                             fit: BoxFit.contain,
                             errorBuilder: (_, __, ___) => const Icon(
                               Icons.eco,
-                              size: 95,
-                              color: Color(0xFF1B5E20),
+                              size: 92,
+                              color: Color(0xFF0E4D1B),
                             ),
                           ),
                         ),
@@ -174,19 +197,29 @@ class _BootSplashScreenState extends State<BootSplashScreen>
                         'IPD PLASMA',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 26,
+                          fontSize: 28,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 2.5,
+                          letterSpacing: 3.0,
                         ),
                       ),
                       const SizedBox(height: 6),
-                      const Text(
-                        'PT KENCANA AGRI • PLASMA WANGGARASI',
-                        style: TextStyle(
-                          color: Colors.amberAccent,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.1,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.25),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                              color: const Color(0xFFD4AF37).withOpacity(0.6)),
+                        ),
+                        child: const Text(
+                          'PT KENCANA AGRI • PLASMA WANGGARASI',
+                          style: TextStyle(
+                            color: Colors.amberAccent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.2,
+                          ),
                         ),
                       ),
                     ],
@@ -197,12 +230,12 @@ class _BootSplashScreenState extends State<BootSplashScreen>
               FadeTransition(
                 opacity: _fadeAnim,
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 28),
+                  padding: const EdgeInsets.only(bottom: 30),
                   child: Column(
                     children: [
                       const SizedBox(
-                        width: 26,
-                        height: 26,
+                        width: 24,
+                        height: 24,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.5,
                           color: Colors.amberAccent,
@@ -223,7 +256,7 @@ class _BootSplashScreenState extends State<BootSplashScreen>
                           color: Colors.white,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          letterSpacing: 1.8,
+                          letterSpacing: 2.0,
                         ),
                       ),
                     ],
