@@ -40,11 +40,18 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    for (var item in kDaftarKriteria) {
-      _qtyControllers[item.kode] = TextEditingController(text: '0');
-    }
+    _syncQtyControllers();
     _muatDataOffline();
     _ambilGps();
+  }
+
+  void _syncQtyControllers() {
+    for (var item in _master.daftarKriteria) {
+      _qtyControllers.putIfAbsent(
+        item.kode,
+        () => TextEditingController(text: '0'),
+      );
+    }
   }
 
   @override
@@ -64,6 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _master = m;
       _riwayat = r;
+      _syncQtyControllers();
       if (m.daftarPt.isNotEmpty && !m.daftarPt.contains(_selectedPt)) {
         _selectedPt = m.daftarPt.first;
       }
@@ -123,7 +131,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int get _totalDenda {
     int total = 0;
-    for (var item in kDaftarKriteria) {
+    for (var item in _master.daftarKriteria) {
       total += _getNilai(item.kode) * item.denda;
     }
     return total;
@@ -153,8 +161,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _simpanInspeksiOffline() async {
+    await _ambilGps();
     final Map<String, int> temuanMap = {};
-    for (var k in kDaftarKriteria) {
+    for (var k in _master.daftarKriteria) {
       temuanMap[k.kode] = _getNilai(k.kode);
     }
 
@@ -179,8 +188,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await _muatDataOffline();
 
     setState(() {
-      for (var k in kDaftarKriteria) {
-        _qtyControllers[k.kode]!.text = '0';
+      for (var k in _master.daftarKriteria) {
+        _qtyControllers[k.kode]?.text = '0';
       }
       _fotoTemuan.clear();
     });
@@ -188,8 +197,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Tersimpan Offline! Lihat di Tab Rekap & Master.'),
-          backgroundColor: Color(0xFF1B5E20),
+          content: Text('Tersimpan & Otomatis Ter-Plot di Peta PDF!'),
+          backgroundColor: Color(0xFF0E4D1B),
         ),
       );
     }
@@ -209,12 +218,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     for (int i = 0; i < _riwayat.length; i++) {
       final it = _riwayat[i];
-      grandDenda += it.totalDenda;
+      final dendaItem = it.hitungTotalDenda(_master.daftarKriteria);
+      grandDenda += dendaItem;
       grandLosses += it.estimasiLossesKg;
       buffer.writeln('${i + 1}. *${it.pemanen}* (Blok ${it.blok})');
       buffer.writeln('   • Mandor: ${it.mandor} | Kerani: ${it.kerani}');
       buffer.writeln(
-          '   • Denda: Rp ${it.totalDenda} | Losses: ${it.estimasiLossesKg.toStringAsFixed(2)} Kg');
+          '   • Denda: Rp $dendaItem | Losses: ${it.estimasiLossesKg.toStringAsFixed(2)} Kg');
       buffer.writeln('   • Mutu : ${it.kategoriMutu}');
     }
 
@@ -254,12 +264,143 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  @override
+  void _bukaDialogTambahSop() {
+    final namaCtrl = TextEditingController();
+    final satuanCtrl = TextEditingController(text: 'Janjang');
+    final dendaCtrl = TextEditingController(text: '5000');
+    bool isLosses = false;
+    int selectedColor = 0xFFD32F2F;
+
+    final List> pilihanWarna = [
+      {'nama': 'Merah', 'hex': 0xFFD32F2F},
+      {'nama': 'Oranye', 'hex': 0xFFF57C00},
+      {'nama': 'Kuning', 'hex': 0xFFFBC02D},
+      {'nama': 'Ungu', 'hex': 0xFF7B1FA2},
+      {'nama': 'Biru', 'hex': 0xFF1976D2},
+      {'nama': 'Cokelat', 'hex': 0xFF5D4037},
+      {'nama': 'Toska', 'hex': 0xFF00796B},
+    ];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            'Tambah Kategori SOP Baru',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: namaCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'Nama Kategori SOP'),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: satuanCtrl,
+                        decoration: const InputDecoration(labelText: 'Satuan'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: dendaCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            const InputDecoration(labelText: 'Denda (Rp)'),
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Termasuk Losses Produksi?',
+                      style: TextStyle(fontSize: 13)),
+                  value: isLosses,
+                  onChanged: (v) => setDialogState(() => isLosses = v),
+                ),
+                const Text('Warna Pin Peta:',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: pilihanWarna.map((w) {
+                    final hex = w['hex'] as int;
+                    final aktif = selectedColor == hex;
+                    return GestureDetector(
+                      onTap: () => setDialogState(() => selectedColor = hex),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Color(hex),
+                          borderRadius: BorderRadius.circular(8),
+                          border: aktif
+                              ? Border.all(color: Colors.black, width: 2.5)
+                              : null,
+                        ),
+                        child: Text(
+                          w['nama'],
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (namaCtrl.text.trim().isEmpty) return;
+                final kodeBaru =
+                    'sop_${DateTime.now().millisecondsSinceEpoch}';
+                final baru = KriteriaIpd(
+                  kode: kodeBaru,
+                  nama: namaCtrl.text.trim(),
+                  satuan: satuanCtrl.text.trim().isEmpty
+                      ? 'Unit'
+                      : satuanCtrl.text.trim(),
+                  denda: int.tryParse(dendaCtrl.text.trim()) ?? 0,
+                  isLosses: isLosses,
+                  colorValue: selectedColor,
+                );
+                _master.daftarKriteria.add(baru);
+                await StorageService.saveMaster(_master);
+                await _muatDataOffline();
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Simpan SOP'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+    @override
   Widget build(BuildContext context) {
     final pages = [
       _buildTabInspeksi(),
       PdfMapView(
         daftarTemuan: _riwayat,
+        daftarKriteria: _master.daftarKriteria,
         onScreenshotCaptured: (path) {
           setState(() => _lastMapScreenshotPath = path);
         },
@@ -285,7 +426,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 8),
             const Text(
-              'IPD PLASMA AREA 4',
+              'IPD PLASMA PRO',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
           ],
@@ -309,17 +450,17 @@ class _HomeScreenState extends State<HomeScreen> {
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.fact_check_outlined),
-            selectedIcon: Icon(Icons.fact_check, color: Color(0xFF1B5E20)),
+            selectedIcon: Icon(Icons.fact_check, color: Color(0xFF0E4D1B)),
             label: 'Inspeksi',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map, color: Color(0xFF1B5E20)),
+            selectedIcon: Icon(Icons.map, color: Color(0xFF0E4D1B)),
             label: 'Peta PDF',
           ),
           NavigationDestination(
             icon: Icon(Icons.analytics_outlined),
-            selectedIcon: Icon(Icons.analytics, color: Color(0xFF1B5E20)),
+            selectedIcon: Icon(Icons.analytics, color: Color(0xFF0E4D1B)),
             label: 'Rekap & Master',
           ),
         ],
@@ -334,15 +475,15 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF1B5E20), Color(0xFF2E7D32)],
+                colors: [Color(0xFF0B3D14), Color(0xFF1E6B2D)],
               ),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.12),
+                  color: Colors.black.withOpacity(0.14),
                   blurRadius: 8,
                   offset: const Offset(0, 3),
                 ),
@@ -354,7 +495,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
                   ),
                   child: Image.asset(
                     'assets/images/logo_kencana.png',
@@ -364,7 +506,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     errorBuilder: (_, __, ___) => const Icon(
                       Icons.eco,
                       size: 44,
-                      color: Color(0xFF1B5E20),
+                      color: Color(0xFF0E4D1B),
                     ),
                   ),
                 ),
@@ -395,7 +537,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           Expanded(
                             child: Text(
                               _loadingGps
-                                  ? 'Mencari koordinat GPS...'
+                                  ? 'Mencari GPS...'
                                   : _posisiGps != null
                                       ? '${_posisiGps!.latitude.toStringAsFixed(6)}, ${_posisiGps!.longitude.toStringAsFixed(6)}'
                                       : 'Mode Offline Siap',
@@ -412,10 +554,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
-                   Card(
-            elevation: 1,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -521,27 +660,41 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
-          const Text(
-            'PARAMETER TEMUAN MUTU & LOSSES',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 13,
-              color: Color(0xFF1B5E20),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'PARAMETER SOP MUTU & LOSSES',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: Color(0xFF0E4D1B),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _bukaDialogTambahSop,
+                icon: const Icon(Icons.add_circle_outline, size: 16),
+                label: const Text('+ SOP Baru', style: TextStyle(fontSize: 12)),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
-
-          ...kDaftarKriteria.map((kriteria) {
+          ..._master.daftarKriteria.map((kriteria) {
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 child: Row(
                   children: [
+                    Container(
+                      width: 6,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: kriteria.color,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,7 +743,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     IconButton(
                       onPressed: () => _ubahNilai(kriteria.kode, 1),
                       icon: const Icon(Icons.add_circle,
-                          color: Color(0xFF1B5E20), size: 28),
+                          color: Color(0xFF0E4D1B), size: 28),
                     ),
                   ],
                 ),
@@ -598,7 +751,6 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }),
           const SizedBox(height: 8),
-
           Row(
             children: [
               Expanded(
@@ -619,12 +771,11 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           const SizedBox(height: 12),
-
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF1B5E20),
-              borderRadius: BorderRadius.circular(12),
+              color: const Color(0xFF0E4D1B),
+              borderRadius: BorderRadius.circular(14),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -667,12 +818,11 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 10),
-
           ElevatedButton.icon(
             onPressed: _simpanInspeksiOffline,
             icon: const Icon(Icons.save),
             label: const Text(
-              'SIMPAN INSPEKSI (OFFLINE)',
+              'SIMPAN & PLOT OTOMATIS KE PETA',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
@@ -685,7 +835,7 @@ class _HomeScreenState extends State<HomeScreen> {
     int grandDenda = 0;
     double grandLosses = 0;
     for (var it in _riwayat) {
-      grandDenda += it.totalDenda;
+      grandDenda += it.hitungTotalDenda(_master.daftarKriteria);
       grandLosses += it.estimasiLossesKg;
     }
 
@@ -711,9 +861,9 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF0D3B12), Color(0xFF1B5E20)],
+                colors: [Color(0xFF07290D), Color(0xFF0E4D1B)],
               ),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               children: [
@@ -758,7 +908,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
           Row(
             children: [
               Expanded(
@@ -807,7 +956,6 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.cloud_upload),
             label: const Text('Sinkron Ranking & Mutu ke Google Sheets'),
           ),
-
           if (_riwayat.isNotEmpty) ...[
             const SizedBox(height: 12),
             Row(
@@ -818,7 +966,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 12,
-                      color: Color(0xFF1B5E20)),
+                      color: Color(0xFF0E4D1B)),
                 ),
                 TextButton.icon(
                   onPressed: () async {
@@ -838,7 +986,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     title: Text('${it.pemanen} • Blok ${it.blok}',
                         style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(
-                        'Denda: Rp ${it.totalDenda} | Losses: ${it.estimasiLossesKg.toStringAsFixed(2)} Kg • ${it.kategoriMutu}'),
+                        'Denda: Rp ${it.hitungTotalDenda(_master.daftarKriteria)} | Losses: ${it.estimasiLossesKg.toStringAsFixed(2)} Kg • ${it.kategoriMutu}'),
                     trailing: IconButton(
                       icon: const Icon(Icons.delete, color: Colors.redAccent),
                       onPressed: () async {
@@ -850,14 +998,64 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 )),
           ],
-
+          const Divider(height: 28),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'KELOLA KATEGORI SOP & TARIF DENDA',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                    color: Color(0xFF0E4D1B)),
+              ),
+              ElevatedButton.icon(
+                onPressed: _bukaDialogTambahSop,
+                style: ElevatedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                icon: const Icon(Icons.add, size: 16),
+                label:
+                    const Text('Tambah SOP', style: TextStyle(fontSize: 11)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ..._master.daftarKriteria.map((k) => Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: CircleAvatar(
+                    backgroundColor: k.color,
+                    radius: 12,
+                  ),
+                  title: Text(k.nama,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 12)),
+                  subtitle: Text(
+                      'Tarif: Rp ${k.denda}/${k.satuan}${k.isLosses ? ' • Losses' : ''}',
+                      style: const TextStyle(fontSize: 11)),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline,
+                        color: Colors.redAccent, size: 20),
+                    onPressed: () async {
+                      if (_master.daftarKriteria.length <= 1) return;
+                      _master.daftarKriteria
+                          .removeWhere((e) => e.kode == k.kode);
+                      await StorageService.saveMaster(_master);
+                      await _muatDataOffline();
+                    },
+                  ),
+                ),
+              )),
           const Divider(height: 28),
           const Text(
             'MASTER PILIHAN DROPDOWN (PISAHKAN DENGAN KOMA)',
             style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 12,
-                color: Color(0xFF1B5E20)),
+                color: Color(0xFF0E4D1B)),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -911,6 +1109,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 daftarPemanen: splitClean(pemanenCtrl.text),
                 daftarMandor: splitClean(mandorCtrl.text),
                 daftarKerani: splitClean(keraniCtrl.text),
+                daftarKriteria: _master.daftarKriteria,
               );
               await StorageService.saveMaster(baru);
               await _muatDataOffline();
@@ -918,7 +1117,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Master Pilihan Dropdown diperbarui!'),
-                    backgroundColor: Color(0xFF1B5E20),
+                    backgroundColor: Color(0xFF0E4D1B),
                   ),
                 );
               }
@@ -932,7 +1131,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () => StorageService.shareMasterWhatsApp(_master),
-                  icon: const Icon(Icons.share, color: Color(0xFF1B5E20)),
+                  icon: const Icon(Icons.share, color: Color(0xFF0E4D1B)),
                   label: const Text('Share Master WA',
                       style: TextStyle(fontSize: 12)),
                 ),
