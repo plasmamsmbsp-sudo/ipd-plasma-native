@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -158,33 +158,32 @@ class _PdfMapViewState extends State<PdfMapView> {
   }
 
   Color _getWarnaPinTemuan(InspeksiItem item) {
-    // Prioritas warna berdasarkan jenis temuan sesuai kriteria SOP
     if ((item.temuan['buah_mentah'] ?? 0) > 0 ||
         (item.temuan['buah_peram'] ?? 0) > 0) {
-      return const Color(0xFFD32F2F); // Merah: Buah Mentah
+      return const Color(0xFFD32F2F);
     }
     if ((item.temuan['buah_tinggal_pokok'] ?? 0) > 0 ||
         (item.temuan['buah_tinggal_piringan'] ?? 0) > 0) {
-      return const Color(0xFFF57C00); // Oranye: Buah Tinggal
+      return const Color(0xFFF57C00);
     }
     if ((item.temuan['brondolan'] ?? 0) > 0) {
-      return const Color(0xFFFBC02D); // Kuning: Berondolan Tidak Kutip
+      return const Color(0xFFFBC02D);
     }
     if ((item.temuan['pelepah_tidak_susun'] ?? 0) > 0) {
-      return const Color(0xFF7B1FA2); // Ungu: Pelepah Tidak Susun
+      return const Color(0xFF7B1FA2);
     }
     if ((item.temuan['pelepah_sengkleh'] ?? 0) > 0) {
-      return const Color(0xFF1976D2); // Biru: Pelepah Sengkleh
+      return const Color(0xFF1976D2);
     }
     if ((item.temuan['over_pruning'] ?? 0) > 0) {
-      return const Color(0xFF5D4037); // Cokelat: Over Pruning
+      return const Color(0xFF5D4037);
     }
     for (final k in widget.daftarKriteria) {
       if ((item.temuan[k.kode] ?? 0) > 0) {
         return k.color;
       }
     }
-    return const Color(0xFF2E7D32); // Hijau: Bersih
+    return const Color(0xFF2E7D32);
   }
 
   String _getLabelTemuanDominan(InspeksiItem item) {
@@ -203,7 +202,8 @@ class _PdfMapViewState extends State<PdfMapView> {
     final normY = ((_topLat - lat) / (_topLat - _bottomLat)).clamp(0.01, 0.99);
     return Offset(normX * canvasW, normY * canvasH);
   }
-    void _toggleTracking() {
+
+  void _toggleTracking() {
     if (_isTracking) {
       _gpsSub?.cancel();
       setState(() => _isTracking = false);
@@ -378,7 +378,6 @@ class _PdfMapViewState extends State<PdfMapView> {
 
     return Stack(
       children: [
-        // 1. KANVAS UTAMA (PETA PDF 1:1 ATAU GOOGLE SATELIT)
         RepaintBoundary(
           key: _mapCaptureKey,
           child: Container(
@@ -571,7 +570,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                           ),
           ),
         ),
-                // 2. HEADER KONTROL PETA + SWITCH PDF/SATELIT + KALIBRASI
         Positioned(
           top: 10,
           left: 10,
@@ -625,7 +623,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                         ],
                       ),
                     ),
-                    // Tombol Switch PDF <-> Satelit
                     InkWell(
                       onTap: () {
                         setState(() {
@@ -678,8 +675,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                   ],
                 ),
               ),
-
-              // Legenda Warna Pin Temuan Otomatis
               Container(
                 margin: const EdgeInsets.only(top: 6),
                 padding:
@@ -703,8 +698,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                   ),
                 ),
               ),
-
-              // Panel Kalibrasi Lokasi & Titik Peta
               if (_showKalibrasiPanel)
                 Container(
                   margin: const EdgeInsets.only(top: 6),
@@ -832,8 +825,6 @@ class _PdfMapViewState extends State<PdfMapView> {
             ],
           ),
         ),
-
-        // 3. TOMBOL ZOOM & LOKASI SAYA
         Positioned(
           right: 12,
           bottom: 84,
@@ -865,8 +856,6 @@ class _PdfMapViewState extends State<PdfMapView> {
             ],
           ),
         ),
-
-        // 4. TOMBOL REKAM TREK ON/STOP & SS MAP
         Positioned(
           left: 12,
           right: 12,
@@ -946,7 +935,7 @@ class _PdfTrackPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round;
 
-      final path = Path();
+      final path = ui.Path();
       for (int i = 0; i < trackPoints.length; i++) {
         final pt =
             latLngToPixel(trackPoints[i].latitude, trackPoints[i].longitude);
