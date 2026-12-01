@@ -114,6 +114,8 @@ const List<KriteriaIpd> kDefaultKriteria = [
     colorValue: 0xFF455A64, // Abu Biru
   ),
 ];
+const List<KriteriaIpd> kDaftarKriteria = kDefaultKriteria;
+
 
 class MasterDatabase {
   String namaPt;
