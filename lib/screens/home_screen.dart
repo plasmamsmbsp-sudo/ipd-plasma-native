@@ -350,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               : null,
                         ),
                         child: Text(
-                          w['nama'],
+                          w['nama'].toString(),
                           style: const TextStyle(
                               color: Colors.white,
                               fontSize: 11,
