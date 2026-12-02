@@ -1077,7 +1077,7 @@ class _GpsTrackPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
 
-    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    final path = ui.Path()..moveTo(points.first.dx, points.first.dy);
     for (int i = 1; i < points.length; i++) {
       path.lineTo(points[i].dx, points[i].dy);
     }
