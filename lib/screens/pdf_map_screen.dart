@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
@@ -31,10 +32,10 @@ class PdfMapView extends StatefulWidget {
 }
 
 class _PdfMapViewState extends State<PdfMapView> {
-  static const String _prefPdfPath = 'saved_ipd_pdf_path_v2';
-  static const String _prefPdfName = 'saved_ipd_pdf_name_v2';
-  static const String _prefBounds = 'saved_ipd_pdf_bounds_v2';
-  static const String _prefTrack = 'saved_ipd_gps_track_v2';
+  static const String _prefPdfPath = 'saved_ipd_pdf_path_v3';
+  static const String _prefPdfName = 'saved_ipd_pdf_name_v3';
+  static const String _prefBounds = 'saved_ipd_pdf_bounds_v3';
+  static const String _prefTrack = 'saved_ipd_gps_track_v3';
 
   final GlobalKey _repaintKey = GlobalKey();
   final TransformationController _transformCtrl = TransformationController();
@@ -43,17 +44,19 @@ class _PdfMapViewState extends State<PdfMapView> {
   bool _isGoogleMode = false;
   bool _isSatelitLayer = true;
   bool _isLoadingPdf = false;
+  bool _showCenterCrosshair = true;
   String? _pdfFilePath;
   String _pdfFileName = 'Belum ada Peta PDF';
   Uint8List? _pdfImageBytes;
   double _pdfWidth = 1400;
   double _pdfHeight = 990;
 
-  // Batas koordinat area Peta Ancak MSM BSP (Wanggarasi)
-  double _minLat = 0.520000;
-  double _maxLat = 0.575000;
-  double _minLng = 121.685000;
-  double _maxLng = 121.745000;
+  // Batas Georeferensi default terkalibrasi dari grid UTM 51N Peta Ancak MSM BSP
+  // Sudut Kiri-Bawah (353300E, 57700N) s/d Kanan-Atas (362900E, 64600N)
+  double _minLat = 0.521850;
+  double _maxLat = 0.584250;
+  double _minLng = 121.681900;
+  double _maxLng = 121.768100;
 
   // GPS Live & Jalur Trek
   double? _curLat;
@@ -110,7 +113,7 @@ class _PdfMapViewState extends State<PdfMapView> {
     }
 
     if (savedPath != null && await File(savedPath).exists()) {
-      await _renderPdfFile(savedPath, savedName ?? 'Peta_Blok.pdf');
+      await _renderPdfFile(savedPath, savedName ?? 'Peta_Ancak.pdf');
     } else if (mounted) {
       setState(() {});
     }
@@ -122,7 +125,7 @@ class _PdfMapViewState extends State<PdfMapView> {
       final doc = await PdfDocument.openFile(filePath);
       final page = await doc.getPage(1);
       final double aspect = page.width / page.height;
-      const double renderW = 2200;
+      const double renderW = 2400;
       final double renderH = renderW / aspect;
 
       final pageImage = await page.render(
@@ -142,6 +145,11 @@ class _PdfMapViewState extends State<PdfMapView> {
           _pdfWidth = renderW;
           _pdfHeight = renderH;
           _isGoogleMode = false;
+        });
+        Future.delayed(const Duration(milliseconds: 250), () {
+          if (mounted && _curLat != null && _curLng != null) {
+            _fokusKeLokasiSaya(zoomScale: 2.2);
+          }
         });
       }
     } catch (e) {
@@ -289,12 +297,18 @@ class _PdfMapViewState extends State<PdfMapView> {
       return;
     }
 
+    // Rekam titik awal langsung saat TREK GPS ON ditekan
+    if (_curLat != null && _curLng != null) {
+      _trackPoints.add(LatLng(_curLat!, _curLng!));
+      _simpanTrackKeStorage();
+    }
+
     setState(() => _isTracking = true);
 
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 2,
+        distanceFilter: 1,
       ),
     ).listen((Position pos) {
       if (!mounted) return;
@@ -303,13 +317,26 @@ class _PdfMapViewState extends State<PdfMapView> {
         _curLat = pos.latitude;
         _curLng = pos.longitude;
         _curAcc = pos.accuracy;
-        _trackPoints.add(titikBaru);
+        if (_trackPoints.isEmpty) {
+          _trackPoints.add(titikBaru);
+        } else {
+          final last = _trackPoints.last;
+          final d = Geolocator.distanceBetween(
+            last.latitude,
+            last.longitude,
+            titikBaru.latitude,
+            titikBaru.longitude,
+          );
+          if (d >= 1.2) {
+            _trackPoints.add(titikBaru);
+          }
+        }
       });
       _simpanTrackKeStorage();
 
       if (_isGoogleMode) {
         try {
-          _mapController.move(titikBaru, 17.5);
+          _mapController.move(titikBaru, _mapController.camera.zoom);
         } catch (_) {}
       }
     });
@@ -342,6 +369,77 @@ class _PdfMapViewState extends State<PdfMapView> {
     return total;
   }
 
+  // Konversi koordinat UTM Zona 51N (Easting, Northing) ke Lat/Lng WGS84
+  LatLng _utm51nToLatLng(double easting, double northing) {
+    const double a = 6378137.0;
+    const double e = 0.081819190842622;
+    const double e1sq = 0.00673949674227643;
+    const double k0 = 0.9996;
+    const double lon0 = 123.0 * math.pi / 180.0; // Central Meridian UTM 51N
+
+    final double x = easting - 500000.0;
+    final double y = northing;
+    final double m = y / k0;
+    final double mu = m /
+        (a *
+            (1 -
+                math.pow(e, 2) / 4 -
+                3 * math.pow(e, 4) / 64 -
+                5 * math.pow(e, 6) / 256));
+
+    final double e1 = (1 - math.sqrt(1 - math.pow(e, 2))) /
+        (1 + math.sqrt(1 - math.pow(e, 2)));
+    final double j1 = 3 * e1 / 2 - 27 * math.pow(e1, 3) / 32;
+    final double j2 = 21 * math.pow(e1, 2) / 16 - 55 * math.pow(e1, 4) / 32;
+    final double j3 = 151 * math.pow(e1, 3) / 96;
+    final double j4 = 1097 * math.pow(e1, 4) / 512;
+
+    final double fp = mu +
+        j1 * math.sin(2 * mu) +
+        j2 * math.sin(4 * mu) +
+        j3 * math.sin(6 * mu) +
+        j4 * math.sin(8 * mu);
+
+    final double c1 = e1sq * math.pow(math.cos(fp), 2);
+    final double t1 = math.pow(math.tan(fp), 2);
+    final double r1 = a *
+        (1 - math.pow(e, 2)) /
+        math.pow(1 - math.pow(e, 2) * math.pow(math.sin(fp), 2), 1.5);
+    final double n1 =
+        a / math.sqrt(1 - math.pow(e, 2) * math.pow(math.sin(fp), 2));
+    final double d = x / (n1 * k0);
+
+    final double q1 = n1 * math.tan(fp) / r1;
+    final double q2 = math.pow(d, 2) / 2;
+    final double q3 =
+        (5 + 3 * t1 + 10 * c1 - 4 * math.pow(c1, 2) - 9 * e1sq) *
+            math.pow(d, 4) /
+            24;
+    final double q4 = (61 +
+            90 * t1 +
+            298 * c1 +
+            45 * math.pow(t1, 2) -
+            3 * math.pow(c1, 2) -
+            252 * e1sq) *
+        math.pow(d, 6) /
+        720;
+
+    final double latRad = fp - q1 * (q2 - q3 + q4);
+    final double q5 = d;
+    final double q6 = (1 + 2 * t1 + c1) * math.pow(d, 3) / 6;
+    final double q7 = (5 -
+            2 * c1 +
+            28 * t1 -
+            3 * math.pow(c1, 2) +
+            8 * e1sq +
+            24 * math.pow(t1, 2)) *
+        math.pow(d, 5) /
+        120;
+    final double lonRad = lon0 + (q5 - q6 + q7) / math.cos(fp);
+
+    return LatLng(latRad * 180.0 / math.pi, lonRad * 180.0 / math.pi);
+  }
+
   Offset _latLngToCanvasOffset(double lat, double lng, double w, double h) {
     final double xRatio =
         ((lng - _minLng) / (_maxLng - _minLng)).clamp(0.0, 1.0);
@@ -355,7 +453,7 @@ class _PdfMapViewState extends State<PdfMapView> {
       final currentZoom = _mapController.camera.zoom;
       final newZoom = factor > 1.0 ? currentZoom + 1.0 : currentZoom - 1.0;
       _mapController.move(
-          _mapController.camera.center, newZoom.clamp(4.0, 20.0));
+          _mapController.camera.center, newZoom.clamp(4.0, 20.5));
       return;
     }
     final current = _transformCtrl.value.clone();
@@ -363,26 +461,25 @@ class _PdfMapViewState extends State<PdfMapView> {
     setState(() => _transformCtrl.value = current);
   }
 
-  void _fokusKeLokasiSaya() {
+  void _fokusKeLokasiSaya({double zoomScale = 3.0}) {
     if (_curLat == null || _curLng == null) {
       _initGpsAwal();
       return;
     }
 
     if (_isGoogleMode) {
-      _mapController.move(LatLng(_curLat!, _curLng!), 17.5);
+      _mapController.move(LatLng(_curLat!, _curLng!), 18.0);
       return;
     }
 
     final pt = _latLngToCanvasOffset(_curLat!, _curLng!, _pdfWidth, _pdfHeight);
     final screenW = MediaQuery.of(context).size.width;
-    const double scale = 2.5;
-    final double tx = (screenW / 2) - (pt.dx * scale);
-    final double ty = 220 - (pt.dy * scale);
+    final double tx = (screenW / 2) - (pt.dx * zoomScale);
+    final double ty = 200 - (pt.dy * zoomScale);
 
     final m = Matrix4.identity()
       ..translate(tx, ty)
-      ..scale(scale);
+      ..scale(zoomScale);
     setState(() => _transformCtrl.value = m);
   }
 
@@ -395,15 +492,33 @@ class _PdfMapViewState extends State<PdfMapView> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Kalibrasi Batas Peta PDF',
+        title: const Text('Kalibrasi Batas Peta PDF (Avenza)',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Sesuaikan batas koordinat sudut Peta PDF agar posisi GPS & jalur trek menempel tepat di blok:',
+                'Kalibrasi sudut bingkai PDF agar posisi titik GPS biru & jalur trek menempel presisi di blok:',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              ElevatedButton.icon(
+                onPressed: () {
+                  final sw = _utm51nToLatLng(353300, 57700);
+                  final ne = _utm51nToLatLng(362900, 64600);
+                  minLatCtrl.text = sw.latitude.toStringAsFixed(6);
+                  minLngCtrl.text = sw.longitude.toStringAsFixed(6);
+                  maxLatCtrl.text = ne.latitude.toStringAsFixed(6);
+                  maxLngCtrl.text = ne.longitude.toStringAsFixed(6);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.teal.shade800,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.grid_on, size: 16),
+                label: const Text('Preset Grid UTM Peta Ancak MSM BSP',
+                    style: TextStyle(fontSize: 11)),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -449,10 +564,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: () {
-                    minLatCtrl.text = (_curLat! - 0.025).toStringAsFixed(6);
-                    maxLatCtrl.text = (_curLat! + 0.025).toStringAsFixed(6);
-                    minLngCtrl.text = (_curLng! - 0.030).toStringAsFixed(6);
-                    maxLngCtrl.text = (_curLng! + 0.030).toStringAsFixed(6);
+                    minLatCtrl.text = (_curLat! - 0.028).toStringAsFixed(6);
+                    maxLatCtrl.text = (_curLat! + 0.028).toStringAsFixed(6);
+                    minLngCtrl.text = (_curLng! - 0.042).toStringAsFixed(6);
+                    maxLngCtrl.text = (_curLng! + 0.042).toStringAsFixed(6);
                   },
                   icon: const Icon(Icons.my_location, size: 16),
                   label: const Text('Pusatkan ke Posisi GPS Saat Ini',
@@ -550,15 +665,15 @@ class _PdfMapViewState extends State<PdfMapView> {
       markers.add(
         Marker(
           point: LatLng(item.lat!, item.lng!),
-          width: 22,
-          height: 22,
+          width: 10,
+          height: 10,
           child: Tooltip(
             message: '${item.pemanen} (${item.blok})',
             child: Container(
               decoration: BoxDecoration(
                 color: _warnaMarkerTemuan(item),
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
+                border: Border.all(color: Colors.white, width: 1.2),
               ),
             ),
           ),
@@ -566,17 +681,32 @@ class _PdfMapViewState extends State<PdfMapView> {
       );
     }
 
+    // Pointer Lokasi GPS 5x lebih kecil (diameter 4.5px) agar tidak menutupi ancak
     if (_curLat != null && _curLng != null) {
       markers.add(
         Marker(
           point: LatLng(_curLat!, _curLng!),
-          width: 24,
-          height: 24,
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.blue,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2.5),
+          width: 12,
+          height: 12,
+          child: Center(
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: const Color(0xFF007AFF).withOpacity(0.22),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Container(
+                  width: 4.5,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF007AFF),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 0.9),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -591,10 +721,10 @@ class _PdfMapViewState extends State<PdfMapView> {
 
     return Column(
       children: [
-        // HEADER KONTROL PETA (Mode Google/PDF, Satelit/Jalan, Impor/Ganti, Hapus, Kalibrasi)
+        // HEADER KONTROL PETA
         Container(
-          margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: const Color(0xFF14451E),
             borderRadius: BorderRadius.circular(14),
@@ -603,7 +733,7 @@ class _PdfMapViewState extends State<PdfMapView> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.my_location,
+                  const Icon(Icons.explore,
                       color: Colors.greenAccent, size: 18),
                   const SizedBox(width: 6),
                   Expanded(
@@ -613,7 +743,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                         Text(
                           _isGoogleMode
                               ? (_isSatelitLayer
-                                  ? 'Peta Satelit (Google/Esri)'
+                                  ? 'Google / Esri Satelit'
                                   : 'Peta Jalan (OSM)')
                               : _pdfFileName,
                           maxLines: 1,
@@ -624,9 +754,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                               fontSize: 12),
                         ),
                         Text(
-                          _curLat != null
-                              ? '${_curLat!.toStringAsFixed(6)}, ${_curLng!.toStringAsFixed(6)} (±${_curAcc.toStringAsFixed(0)}m) • Trek: ${jarakMeter.toStringAsFixed(0)}m'
-                              : 'Mencari sinyal GPS...',
+                          'Trek: ${jarakMeter.toStringAsFixed(0)} m (${_trackPoints.length} titik) • Akurasi ±${_curAcc.toStringAsFixed(0)}m',
                           style: const TextStyle(
                               color: Colors.white70, fontSize: 10),
                         ),
@@ -639,7 +767,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                           setState(() => _isSatelitLayer = !_isSatelitLayer),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 6),
+                            horizontal: 8, vertical: 5),
                         margin: const EdgeInsets.only(right: 6),
                         decoration: BoxDecoration(
                           color: Colors.amber.shade800,
@@ -660,7 +788,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                         setState(() => _isGoogleMode = !_isGoogleMode),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
+                          horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: Colors.white.withOpacity(0.16),
                         borderRadius: BorderRadius.circular(8),
@@ -686,10 +814,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.amber.shade700,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        minimumSize: const Size(0, 30),
                       ),
-                      icon: const Icon(Icons.folder_open, size: 15),
+                      icon: const Icon(Icons.folder_open, size: 14),
                       label: Text(
                         _pdfFilePath == null ? 'Impor PDF' : 'Ganti PDF',
                         style: const TextStyle(
@@ -705,10 +833,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                         backgroundColor: Colors.red.shade700,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
-                            vertical: 6, horizontal: 10),
-                        minimumSize: const Size(0, 32),
+                            vertical: 5, horizontal: 9),
+                        minimumSize: const Size(0, 30),
                       ),
-                      icon: const Icon(Icons.delete_forever, size: 15),
+                      icon: const Icon(Icons.delete_forever, size: 14),
                       label: const Text('Hapus',
                           style: TextStyle(
                               fontSize: 11, fontWeight: FontWeight.bold)),
@@ -721,10 +849,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                       backgroundColor: Colors.teal.shade700,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          vertical: 6, horizontal: 10),
-                      minimumSize: const Size(0, 32),
+                          vertical: 5, horizontal: 9),
+                      minimumSize: const Size(0, 30),
                     ),
-                    icon: const Icon(Icons.tune, size: 15),
+                    icon: const Icon(Icons.tune, size: 14),
                     label: const Text('Kalibrasi',
                         style: TextStyle(
                             fontSize: 11, fontWeight: FontWeight.bold)),
@@ -735,9 +863,9 @@ class _PdfMapViewState extends State<PdfMapView> {
           ),
         ),
 
-        // LEGENDA KATEGORI TEMUAN (TIDAK DIUBAH SAMA SEKALI)
+        // LEGENDA KATEGORI TEMUAN (TETAP TIDAK DIUBAH)
         Container(
-          height: 30,
+          height: 28,
           margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
@@ -754,8 +882,8 @@ class _PdfMapViewState extends State<PdfMapView> {
               return Row(
                 children: [
                   Container(
-                    width: 10,
-                    height: 10,
+                    width: 9,
+                    height: 9,
                     decoration: BoxDecoration(
                       color: k.color,
                       shape: BoxShape.circle,
@@ -773,7 +901,7 @@ class _PdfMapViewState extends State<PdfMapView> {
           ),
         ),
 
-        // KANVAS PETA UTAMA (UKURAN & RASIO PENUH SESUAI PETA PDF)
+        // KANVAS PETA BERGAYA AVENZA MAPS
         Expanded(
           child: Stack(
             children: [
@@ -784,10 +912,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                         mapController: _mapController,
                         options: MapOptions(
                           initialCenter: LatLng(
-                            _curLat ?? 0.545076,
-                            _curLng ?? 121.709986,
+                            _curLat ?? 0.548059,
+                            _curLng ?? 121.721375,
                           ),
-                          initialZoom: 16.0,
+                          initialZoom: 16.5,
                         ),
                         children: [
                           TileLayer(
@@ -801,10 +929,10 @@ class _PdfMapViewState extends State<PdfMapView> {
                               polylines: [
                                 Polyline(
                                   points: _trackPoints,
-                                  color: const Color(0xFF0066FF),
-                                  strokeWidth: 4.5,
+                                  color: const Color(0xFF007AFF),
+                                  strokeWidth: 2.8,
                                   borderColor: Colors.white,
-                                  borderStrokeWidth: 1.5,
+                                  borderStrokeWidth: 1.0,
                                 ),
                               ],
                             ),
@@ -814,16 +942,18 @@ class _PdfMapViewState extends State<PdfMapView> {
                     : _isLoadingPdf
                         ? const Center(child: CircularProgressIndicator())
                         : _pdfImageBytes == null
-                            ? Center(
+                            ? Container(
+                                color: const Color(0xFF6E6E6E),
+                                alignment: Alignment.center,
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     const Icon(Icons.picture_as_pdf,
-                                        size: 56, color: Colors.black38),
+                                        size: 56, color: Colors.white70),
                                     const SizedBox(height: 8),
                                     const Text(
                                       'Belum ada Peta PDF Blok yang diimpor.',
-                                      style: TextStyle(color: Colors.black54),
+                                      style: TextStyle(color: Colors.white),
                                     ),
                                     const SizedBox(height: 10),
                                     ElevatedButton.icon(
@@ -840,13 +970,13 @@ class _PdfMapViewState extends State<PdfMapView> {
                                 ),
                               )
                             : Container(
-                                color: Colors.white,
+                                color: const Color(0xFF6E6E6E),
                                 alignment: Alignment.center,
                                 child: InteractiveViewer(
                                   transformationController: _transformCtrl,
-                                  minScale: 0.5,
-                                  maxScale: 14.0,
-                                  boundaryMargin: const EdgeInsets.all(80),
+                                  minScale: 0.4,
+                                  maxScale: 18.0,
+                                  boundaryMargin: const EdgeInsets.all(240),
                                   child: AspectRatio(
                                     aspectRatio: _pdfWidth / _pdfHeight,
                                     child: LayoutBuilder(
@@ -870,11 +1000,13 @@ class _PdfMapViewState extends State<PdfMapView> {
                                               _pdfImageBytes!,
                                               fit: BoxFit.fill,
                                             ),
+                                            // Jalur Trek GPS
                                             if (trackOffsets.length >= 2)
                                               CustomPaint(
                                                 painter: _GpsTrackPainter(
                                                     trackOffsets),
                                               ),
+                                            // Marker Titik Temuan IPD (Kecil & Presisi)
                                             ...widget.daftarTemuan
                                                 .where((it) =>
                                                     it.lat != null &&
@@ -887,14 +1019,14 @@ class _PdfMapViewState extends State<PdfMapView> {
                                                       cw,
                                                       ch);
                                               return Positioned(
-                                                left: pos.dx - 7,
-                                                top: pos.dy - 7,
+                                                left: pos.dx - 2.5,
+                                                top: pos.dy - 2.5,
                                                 child: Tooltip(
                                                   message:
                                                       '${it.pemanen} (${it.blok})',
                                                   child: Container(
-                                                    width: 14,
-                                                    height: 14,
+                                                    width: 5.0,
+                                                    height: 5.0,
                                                     decoration: BoxDecoration(
                                                       color:
                                                           _warnaMarkerTemuan(
@@ -902,12 +1034,13 @@ class _PdfMapViewState extends State<PdfMapView> {
                                                       shape: BoxShape.circle,
                                                       border: Border.all(
                                                           color: Colors.white,
-                                                          width: 2),
+                                                          width: 0.8),
                                                     ),
                                                   ),
                                                 ),
                                               );
                                             }),
+                                            // Pointer Lokasi GPS 5x Lebih Kecil (3.5px)
                                             if (_curLat != null &&
                                                 _curLng != null)
                                               Builder(
@@ -919,23 +1052,33 @@ class _PdfMapViewState extends State<PdfMapView> {
                                                           cw,
                                                           ch);
                                                   return Positioned(
-                                                    left: me.dx - 8,
-                                                    top: me.dy - 8,
+                                                    left: me.dx - 5.0,
+                                                    top: me.dy - 5.0,
                                                     child: Container(
-                                                      width: 16,
-                                                      height: 16,
+                                                      width: 10.0,
+                                                      height: 10.0,
                                                       decoration: BoxDecoration(
-                                                        color: Colors.blue,
+                                                        color: const Color(
+                                                                0xFF007AFF)
+                                                            .withOpacity(0.22),
                                                         shape: BoxShape.circle,
-                                                        border: Border.all(
-                                                            color: Colors.white,
-                                                            width: 2.5),
-                                                        boxShadow: const [
-                                                          BoxShadow(
-                                                              color: Colors
-                                                                  .black38,
-                                                              blurRadius: 4),
-                                                        ],
+                                                      ),
+                                                      child: Center(
+                                                        child: Container(
+                                                          width: 3.5,
+                                                          height: 3.5,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: const Color(
+                                                                0xFF007AFF),
+                                                            shape:
+                                                                BoxShape.circle,
+                                                            border: Border.all(
+                                                                color: Colors
+                                                                    .white,
+                                                                width: 0.7),
+                                                          ),
+                                                        ),
                                                       ),
                                                     ),
                                                   );
@@ -950,38 +1093,101 @@ class _PdfMapViewState extends State<PdfMapView> {
                               ),
               ),
 
-              // TOMBOL ZOOM & FOKUS GPS DI KANAN BAWAH KANVAS
+              // CROSSHAIR BIDIK TENGAH ALA AVENZA MAPS
+              if (_showCenterCrosshair &&
+                  (_isGoogleMode || _pdfImageBytes != null))
+                IgnorePointer(
+                  child: Center(
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CustomPaint(
+                        painter: _AvenzaCrosshairPainter(),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // TOMBOL KOMPAS / FOKUS GPS ALA AVENZA DI KANAN ATAS
               Positioned(
                 right: 12,
-                bottom: 12,
+                top: 12,
                 child: Column(
                   children: [
-                    if (_isGoogleMode || _pdfImageBytes != null) ...[
+                    FloatingActionButton.small(
+                      heroTag: 'avenza_gps_btn',
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF14451E),
+       onPressed: () => _fokusKeLokasiSaya(zoomScale: 3.5),
+                      child: const Icon(Icons.near_me),
+                    ),
+                    const SizedBox(height: 6),
+                    FloatingActionButton.small(
+                      heroTag: 'avenza_crosshair_toggle',
+                      backgroundColor: Colors.white,
+                      foregroundColor: _showCenterCrosshair
+                          ? const Color(0xFF14451E)
+                          : Colors.grey,
+                      onPressed: () => setState(
+                          () => _showCenterCrosshair = !_showCenterCrosshair),
+                      child: const Icon(Icons.gps_fixed, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+
+              // TOMBOL ZOOM IN / OUT DI KANAN BAWAH
+              if (_isGoogleMode || _pdfImageBytes != null)
+                Positioned(
+                  right: 12,
+                  bottom: 42,
+                  child: Column(
+                    children: [
                       FloatingActionButton.small(
-                        heroTag: 'zoom_in_pdf',
+                        heroTag: 'zoom_in_avenza',
                         backgroundColor: Colors.white,
                         foregroundColor: Colors.black87,
-                        onPressed: () => _zoomKanvas(1.35),
+                        onPressed: () => _zoomKanvas(1.4),
                         child: const Icon(Icons.add),
                       ),
                       const SizedBox(height: 6),
                       FloatingActionButton.small(
-                        heroTag: 'zoom_out_pdf',
+                        heroTag: 'zoom_out_avenza',
                         backgroundColor: Colors.white,
                         foregroundColor: Colors.black87,
-                        onPressed: () => _zoomKanvas(0.75),
+                        onPressed: () => _zoomKanvas(0.72),
                         child: const Icon(Icons.remove),
                       ),
-                      const SizedBox(height: 6),
                     ],
-                    FloatingActionButton.small(
-                      heroTag: 'gps_focus_btn',
-                      backgroundColor: const Color(0xFF14451E),
-                      foregroundColor: Colors.white,
-                      onPressed: _fokusKeLokasiSaya,
-                      child: const Icon(Icons.my_location),
+                  ),
+                ),
+
+              // BILAH KOORDINAT LIVE DI BAGIAN BAWAH KANVAS ALA AVENZA
+              Positioned(
+                left: 48,
+                right: 48,
+                bottom: 8,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.94),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black26, blurRadius: 4),
+                    ],
+                  ),
+                  child: Text(
+                    _curLat != null && _curLng != null
+                        ? '${_curLat!.toStringAsFixed(6)}, ${_curLng!.toStringAsFixed(6)}'
+                        : 'Mencari koordinat GPS...',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black87,
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -1002,7 +1208,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                         ? Colors.red.shade700
                         : const Color(0xFF14451E),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -1022,7 +1228,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                     backgroundColor: Colors.grey.shade700,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
-                        vertical: 12, horizontal: 10),
+                        vertical: 11, horizontal: 10),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -1037,7 +1243,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.amber.shade800,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -1056,6 +1262,34 @@ class _PdfMapViewState extends State<PdfMapView> {
   }
 }
 
+class _AvenzaCrosshairPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final ringPaint = Paint()
+      ..color = Colors.black87
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    final dotPaint = Paint()
+      ..color = Colors.black87
+      ..style = PaintingStyle.fill;
+
+    canvas.drawCircle(center, 9, ringPaint);
+    canvas.drawCircle(center, 1.5, dotPaint);
+    canvas.drawLine(Offset(center.dx - 13, center.dy),
+        Offset(center.dx - 6, center.dy), ringPaint);
+    canvas.drawLine(Offset(center.dx + 6, center.dy),
+        Offset(center.dx + 13, center.dy), ringPaint);
+    canvas.drawLine(Offset(center.dx, center.dy - 13),
+        Offset(center.dx, center.dy - 6), ringPaint);
+    canvas.drawLine(Offset(center.dx, center.dy + 6),
+        Offset(center.dx, center.dy + 13), ringPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class _GpsTrackPainter extends CustomPainter {
   final List<Offset> points;
   _GpsTrackPainter(this.points);
@@ -1065,14 +1299,14 @@ class _GpsTrackPainter extends CustomPainter {
     if (points.length < 2) return;
     final outlinePaint = Paint()
       ..color = Colors.white
-      ..strokeWidth = 4.5
+      ..strokeWidth = 2.6
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
 
     final trackPaint = Paint()
       ..color = const Color(0xFF0066FF)
-      ..strokeWidth = 2.8
+      ..strokeWidth = 1.6
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
