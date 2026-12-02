@@ -401,7 +401,7 @@ class _PdfMapViewState extends State<PdfMapView> {
         j4 * math.sin(8 * mu);
 
     final double c1 = e1sq * math.pow(math.cos(fp), 2);
-    final double t1 = math.pow(math.tan(fp), 2);
+    final double t1 = math.pow(math.tan(fp), 2).toDouble();
     final double r1 = a *
         (1 - math.pow(e, 2)) /
         math.pow(1 - math.pow(e, 2) * math.pow(math.sin(fp), 2), 1.5);
