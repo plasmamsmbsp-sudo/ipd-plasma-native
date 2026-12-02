@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
+import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,9 +38,10 @@ class _PdfMapViewState extends State<PdfMapView> {
 
   final GlobalKey _repaintKey = GlobalKey();
   final TransformationController _transformCtrl = TransformationController();
-  gmap.GoogleMapController? _gmapCtrl;
+  final MapController _mapController = MapController();
 
   bool _isGoogleMode = false;
+  bool _isSatelitLayer = true;
   bool _isLoadingPdf = false;
   String? _pdfFilePath;
   String _pdfFileName = 'Belum ada Peta PDF';
@@ -48,7 +49,7 @@ class _PdfMapViewState extends State<PdfMapView> {
   double _pdfWidth = 1400;
   double _pdfHeight = 990;
 
-  // Batas koordinat default sesuai area Peta Ancak MSM BSP (Wanggarasi)
+  // Batas koordinat area Peta Ancak MSM BSP (Wanggarasi)
   double _minLat = 0.520000;
   double _maxLat = 0.575000;
   double _minLng = 121.685000;
@@ -60,7 +61,7 @@ class _PdfMapViewState extends State<PdfMapView> {
   double _curAcc = 0;
   bool _isTracking = false;
   StreamSubscription<Position>? _posSub;
-  final List> _trackPoints = [];
+  final List<LatLng> _trackPoints = [];
 
   @override
   void initState() {
@@ -73,7 +74,6 @@ class _PdfMapViewState extends State<PdfMapView> {
   void dispose() {
     _posSub?.cancel();
     _transformCtrl.dispose();
-    _gmapCtrl?.dispose();
     super.dispose();
   }
 
@@ -99,10 +99,12 @@ class _PdfMapViewState extends State<PdfMapView> {
         final list = jsonDecode(savedTrackStr) as List;
         _trackPoints.clear();
         for (final pt in list) {
-          _trackPoints.add({
-            'lat': (pt['lat'] as num).toDouble(),
-            'lng': (pt['lng'] as num).toDouble(),
-          });
+          _trackPoints.add(
+            LatLng(
+              (pt['lat'] as num).toDouble(),
+              (pt['lng'] as num).toDouble(),
+            ),
+          );
         }
       } catch (_) {}
     }
@@ -119,9 +121,8 @@ class _PdfMapViewState extends State<PdfMapView> {
     try {
       final doc = await PdfDocument.openFile(filePath);
       final page = await doc.getPage(1);
-      // Render resolusi tinggi sesuai rasio asli PDF agar teks nomor blok tajam
       final double aspect = page.width / page.height;
-      final double renderW = 2200;
+      const double renderW = 2200;
       final double renderH = renderW / aspect;
 
       final pageImage = await page.render(
@@ -167,7 +168,6 @@ class _PdfMapViewState extends State<PdfMapView> {
       final srcFile = File(res.files.single.path!);
       final origName = res.files.single.name;
 
-      // Salin ke folder dokumen permanen aplikasi agar TIDAK terhapus otomatis
       final appDir = await getApplicationDocumentsDirectory();
       final permFile = File('${appDir.path}/peta_blok_permanen.pdf');
       await srcFile.copy(permFile.path);
@@ -298,27 +298,29 @@ class _PdfMapViewState extends State<PdfMapView> {
       ),
     ).listen((Position pos) {
       if (!mounted) return;
+      final titikBaru = LatLng(pos.latitude, pos.longitude);
       setState(() {
         _curLat = pos.latitude;
         _curLng = pos.longitude;
         _curAcc = pos.accuracy;
-        _trackPoints.add({'lat': pos.latitude, 'lng': pos.longitude});
+        _trackPoints.add(titikBaru);
       });
       _simpanTrackKeStorage();
 
-      if (_isGoogleMode && _gmapCtrl != null) {
-        _gmapCtrl!.animateCamera(
-          gmap.CameraUpdate.newLatLng(
-            gmap.LatLng(pos.latitude, pos.longitude),
-          ),
-        );
+      if (_isGoogleMode) {
+        try {
+          _mapController.move(titikBaru, 17.5);
+        } catch (_) {}
       }
     });
   }
 
   Future<void> _simpanTrackKeStorage() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefTrack, jsonEncode(_trackPoints));
+    final encoded = _trackPoints
+        .map((p) => {'lat': p.latitude, 'lng': p.longitude})
+        .toList();
+    await prefs.setString(_prefTrack, jsonEncode(encoded));
   }
 
   Future<void> _hapusJalurTrek() async {
@@ -331,10 +333,10 @@ class _PdfMapViewState extends State<PdfMapView> {
     double total = 0;
     for (int i = 1; i < _trackPoints.length; i++) {
       total += Geolocator.distanceBetween(
-        _trackPoints[i - 1]['lat']!,
-        _trackPoints[i - 1]['lng']!,
-        _trackPoints[i]['lat']!,
-        _trackPoints[i]['lng']!,
+        _trackPoints[i - 1].latitude,
+        _trackPoints[i - 1].longitude,
+        _trackPoints[i].latitude,
+        _trackPoints[i].longitude,
       );
     }
     return total;
@@ -349,6 +351,13 @@ class _PdfMapViewState extends State<PdfMapView> {
   }
 
   void _zoomKanvas(double factor) {
+    if (_isGoogleMode) {
+      final currentZoom = _mapController.camera.zoom;
+      final newZoom = factor > 1.0 ? currentZoom + 1.0 : currentZoom - 1.0;
+      _mapController.move(
+          _mapController.camera.center, newZoom.clamp(4.0, 20.0));
+      return;
+    }
     final current = _transformCtrl.value.clone();
     current.scale(factor);
     setState(() => _transformCtrl.value = current);
@@ -360,13 +369,8 @@ class _PdfMapViewState extends State<PdfMapView> {
       return;
     }
 
-    if (_isGoogleMode && _gmapCtrl != null) {
-      _gmapCtrl!.animateCamera(
-        gmap.CameraUpdate.newLatLngZoom(
-          gmap.LatLng(_curLat!, _curLng!),
-          17.5,
-        ),
-      );
+    if (_isGoogleMode) {
+      _mapController.move(LatLng(_curLat!, _curLng!), 17.5);
       return;
     }
 
@@ -538,46 +542,56 @@ class _PdfMapViewState extends State<PdfMapView> {
     return Colors.red;
   }
 
-  Set<gmap.Marker> _buildGoogleMarkers() {
-    final Set<gmap.Marker> markers = {};
+  List<Marker> _buildFlutterMapMarkers() {
+    final List<Marker> markers = [];
+
     for (final item in widget.daftarTemuan) {
       if (item.lat == null || item.lng == null) continue;
-      final denda = item.hitungTotalDenda(widget.daftarKriteria);
       markers.add(
-        gmap.Marker(
-          markerId: gmap.MarkerId(item.id),
-          position: gmap.LatLng(item.lat!, item.lng!),
-          infoWindow: gmap.InfoWindow(
-            title: '${item.pemanen} (Blok ${item.blok})',
-            snippet: 'Denda: Rp $denda | Losses: ${item.estimasiLossesKg.toStringAsFixed(2)} Kg',
+        Marker(
+          point: LatLng(item.lat!, item.lng!),
+          width: 22,
+          height: 22,
+          child: Tooltip(
+            message: '${item.pemanen} (${item.blok})',
+            child: Container(
+              decoration: BoxDecoration(
+                color: _warnaMarkerTemuan(item),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
           ),
         ),
       );
     }
+
+    if (_curLat != null && _curLng != null) {
+      markers.add(
+        Marker(
+          point: LatLng(_curLat!, _curLng!),
+          width: 24,
+          height: 24,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.blue,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2.5),
+            ),
+          ),
+        ),
+      );
+    }
+
     return markers;
   }
-
-  Set<gmap.Polyline> _buildGooglePolylines() {
-    if (_trackPoints.length < 2) return {};
-    return {
-      gmap.Polyline(
-        polylineId: const gmap.PolylineId('trek_gps_ipd'),
-        color: Colors.cyanAccent,
-        width: 5,
-        points: _trackPoints
-            .map((p) => gmap.LatLng(p['lat']!, p['lng']!))
-            .toList(),
-      ),
-    };
-  }
-
-  @override
+    @override
   Widget build(BuildContext context) {
     final double jarakMeter = _hitungJarakTrackMeter();
 
     return Column(
       children: [
-        // HEADER KONTROL PETA (Mode Google/PDF, Impor/Ganti, Hapus, Kalibrasi)
+        // HEADER KONTROL PETA (Mode Google/PDF, Satelit/Jalan, Impor/Ganti, Hapus, Kalibrasi)
         Container(
           margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -598,7 +612,9 @@ class _PdfMapViewState extends State<PdfMapView> {
                       children: [
                         Text(
                           _isGoogleMode
-                              ? 'Google Satelit Hybrid'
+                              ? (_isSatelitLayer
+                                  ? 'Peta Satelit (Google/Esri)'
+                                  : 'Peta Jalan (OSM)')
                               : _pdfFileName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -617,7 +633,28 @@ class _PdfMapViewState extends State<PdfMapView> {
                       ],
                     ),
                   ),
-                  // Tombol Ubah ke Google Map / Peta PDF
+                  if (_isGoogleMode) ...[
+                    InkWell(
+                      onTap: () =>
+                          setState(() => _isSatelitLayer = !_isSatelitLayer),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade800,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _isSatelitLayer ? 'Jalan' : 'Satelit',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11),
+                        ),
+                      ),
+                    ),
+                  ],
                   InkWell(
                     onTap: () =>
                         setState(() => _isGoogleMode = !_isGoogleMode),
@@ -743,20 +780,36 @@ class _PdfMapViewState extends State<PdfMapView> {
               RepaintBoundary(
                 key: _repaintKey,
                 child: _isGoogleMode
-                    ? gmap.GoogleMap(
-                        initialCameraPosition: gmap.CameraPosition(
-                          target: gmap.LatLng(
+                    ? FlutterMap(
+                        mapController: _mapController,
+                        options: MapOptions(
+                          initialCenter: LatLng(
                             _curLat ?? 0.545076,
                             _curLng ?? 121.709986,
                           ),
-                          zoom: 16.0,
+                          initialZoom: 16.0,
                         ),
-                        mapType: gmap.MapType.hybrid,
-                        myLocationEnabled: true,
-                        myLocationButtonEnabled: false,
-                        markers: _buildGoogleMarkers(),
-                        polylines: _buildGooglePolylines(),
-                        onMapCreated: (c) => _gmapCtrl = c,
+                        children: [
+                          TileLayer(
+                            urlTemplate: _isSatelitLayer
+                                ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                                : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.kencana.ipd_plasma',
+                          ),
+                          if (_trackPoints.length >= 2)
+                            PolylineLayer(
+                              polylines: [
+                                Polyline(
+                                  points: _trackPoints,
+                                  color: const Color(0xFF0066FF),
+                                  strokeWidth: 4.5,
+                                  borderColor: Colors.white,
+                                  borderStrokeWidth: 1.5,
+                                ),
+                              ],
+                            ),
+                          MarkerLayer(markers: _buildFlutterMapMarkers()),
+                        ],
                       )
                     : _isLoadingPdf
                         ? const Center(child: CircularProgressIndicator())
@@ -804,8 +857,8 @@ class _PdfMapViewState extends State<PdfMapView> {
                                             _trackPoints
                                                 .map((p) =>
                                                     _latLngToCanvasOffset(
-                                                        p['lat']!,
-                                                        p['lng']!,
+                                                        p.latitude,
+                                                        p.longitude,
                                                         cw,
                                                         ch))
                                                 .toList();
@@ -817,13 +870,11 @@ class _PdfMapViewState extends State<PdfMapView> {
                                               _pdfImageBytes!,
                                               fit: BoxFit.fill,
                                             ),
-                                            // Jalur Trek GPS
                                             if (trackOffsets.length >= 2)
                                               CustomPaint(
                                                 painter: _GpsTrackPainter(
                                                     trackOffsets),
                                               ),
-                                            // Marker Titik Temuan IPD
                                             ...widget.daftarTemuan
                                                 .where((it) =>
                                                     it.lat != null &&
@@ -857,7 +908,6 @@ class _PdfMapViewState extends State<PdfMapView> {
                                                 ),
                                               );
                                             }),
-                                            // Titik Posisi GPS Real-Time
                                             if (_curLat != null &&
                                                 _curLng != null)
                                               Builder(
@@ -906,7 +956,7 @@ class _PdfMapViewState extends State<PdfMapView> {
                 bottom: 12,
                 child: Column(
                   children: [
-                    if (!_isGoogleMode && _pdfImageBytes != null) ...[
+                    if (_isGoogleMode || _pdfImageBytes != null) ...[
                       FloatingActionButton.small(
                         heroTag: 'zoom_in_pdf',
                         backgroundColor: Colors.white,
