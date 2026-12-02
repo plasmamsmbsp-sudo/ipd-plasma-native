@@ -1,13 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart' hide Path;
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,7 +17,7 @@ import '../models/ipd_models.dart';
 class PdfMapView extends StatefulWidget {
   final List<InspeksiItem> daftarTemuan;
   final List<KriteriaIpd> daftarKriteria;
-  final Function(String screenshotPath)? onScreenshotCaptured;
+  final Function(String path)? onScreenshotCaptured;
 
   const PdfMapView({
     super.key,
@@ -30,1178 +31,972 @@ class PdfMapView extends StatefulWidget {
 }
 
 class _PdfMapViewState extends State<PdfMapView> {
-  final GlobalKey _mapCaptureKey = GlobalKey();
-  final TransformationController _transformController = TransformationController();
-  final MapController _satMapController = MapController();
+  static const String _prefPdfPath = 'saved_ipd_pdf_path_v2';
+  static const String _prefPdfName = 'saved_ipd_pdf_name_v2';
+  static const String _prefBounds = 'saved_ipd_pdf_bounds_v2';
+  static const String _prefTrack = 'saved_ipd_gps_track_v2';
 
-  bool _isSatelliteMode = false;
+  final GlobalKey _repaintKey = GlobalKey();
+  final TransformationController _transformCtrl = TransformationController();
+  gmap.GoogleMapController? _gmapCtrl;
+
+  bool _isGoogleMode = false;
+  bool _isLoadingPdf = false;
+  String? _pdfFilePath;
+  String _pdfFileName = 'Belum ada Peta PDF';
   Uint8List? _pdfImageBytes;
-  double _pdfOriginalWidth = 1000;
-  double _pdfOriginalHeight = 700;
-  String? _pdfFileName;
-  bool _loadingPdf = false;
-  bool _showKalibrasiPanel = false;
+  double _pdfWidth = 1400;
+  double _pdfHeight = 990;
 
-  int _pickPointStep = 0;
-  Offset? _calNormPt1;
-  double? _calLat1;
-  double? _calLng1;
-  Offset? _calNormPt2;
-  double? _calLat2;
-  double? _calLng2;
+  // Batas koordinat default sesuai area Peta Ancak MSM BSP (Wanggarasi)
+  double _minLat = 0.520000;
+  double _maxLat = 0.575000;
+  double _minLng = 121.685000;
+  double _maxLng = 121.745000;
 
+  // GPS Live & Jalur Trek
+  double? _curLat;
+  double? _curLng;
+  double _curAcc = 0;
   bool _isTracking = false;
-  StreamSubscription<Position>? _liveGpsSub;
-  Position? _currentPos;
-  final List<Position> _trackPoints = [];
-
-  double _topLat = 0.583760;
-  double _bottomLat = 0.523165;
-  double _leftLng = 121.682450;
-  double _rightLng = 121.768680;
-
-  final _topCtrl = TextEditingController();
-  final _botCtrl = TextEditingController();
-  final _leftCtrl = TextEditingController();
-  final _rightCtrl = TextEditingController();
+  StreamSubscription<Position>? _posSub;
+  final List> _trackPoints = [];
 
   @override
   void initState() {
     super.initState();
-    _muatPetaTersimpanOtomatis();
-    _startLiveGps();
+    _loadSavedState();
+    _initGpsAwal();
   }
 
   @override
   void dispose() {
-    _liveGpsSub?.cancel();
-    _transformController.dispose();
-    _topCtrl.dispose();
-    _botCtrl.dispose();
-    _leftCtrl.dispose();
-    _rightCtrl.dispose();
+    _posSub?.cancel();
+    _transformCtrl.dispose();
+    _gmapCtrl?.dispose();
     super.dispose();
   }
 
-  String get _calPrefix =>
-      'cal_${(_pdfFileName ?? 'default').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
-
-  Future<void> _muatPetaTersimpanOtomatis() async {
+  Future<void> _loadSavedState() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedPath = prefs.getString('saved_pdf_map_path');
-    final savedName = prefs.getString('saved_pdf_map_name');
+    final savedPath = prefs.getString(_prefPdfPath);
+    final savedName = prefs.getString(_prefPdfName);
+    final savedBoundsStr = prefs.getString(_prefBounds);
+    final savedTrackStr = prefs.getString(_prefTrack);
 
-    if (savedPath != null && savedPath.isNotEmpty) {
-      final file = File(savedPath);
-      if (await file.exists()) {
-        await _renderPdfDariFile(file, savedName ?? 'Peta_Tersimpan.pdf', autoZoom: false);
-        return;
-      }
+    if (savedBoundsStr != null) {
+      try {
+        final b = jsonDecode(savedBoundsStr);
+        _minLat = (b['minLat'] as num).toDouble();
+        _maxLat = (b['maxLat'] as num).toDouble();
+        _minLng = (b['minLng'] as num).toDouble();
+        _maxLng = (b['maxLng'] as num).toDouble();
+      } catch (_) {}
     }
-    await _loadKalibrasi();
+
+    if (savedTrackStr != null) {
+      try {
+        final list = jsonDecode(savedTrackStr) as List;
+        _trackPoints.clear();
+        for (final pt in list) {
+          _trackPoints.add({
+            'lat': (pt['lat'] as num).toDouble(),
+            'lng': (pt['lng'] as num).toDouble(),
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (savedPath != null && await File(savedPath).exists()) {
+      await _renderPdfFile(savedPath, savedName ?? 'Peta_Blok.pdf');
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
-  Future<void> _renderPdfDariFile(File file, String fileName, {bool autoZoom = true}) async {
-    setState(() => _loadingPdf = true);
+  Future<void> _renderPdfFile(String filePath, String fileName) async {
+    setState(() => _isLoadingPdf = true);
     try {
-      final doc = await PdfDocument.openFile(file.path);
+      final doc = await PdfDocument.openFile(filePath);
       final page = await doc.getPage(1);
+      // Render resolusi tinggi sesuai rasio asli PDF agar teks nomor blok tajam
+      final double aspect = page.width / page.height;
+      final double renderW = 2200;
+      final double renderH = renderW / aspect;
+
       final pageImage = await page.render(
-        width: page.width * 2.5,
-        height: page.height * 2.5,
+        width: renderW,
+        height: renderH,
         format: PdfPageImageFormat.png,
+        backgroundColor: '#FFFFFF',
       );
       await page.close();
       await doc.close();
 
       if (pageImage != null && mounted) {
         setState(() {
-          _isSatelliteMode = false;
+          _pdfFilePath = filePath;
           _pdfFileName = fileName;
           _pdfImageBytes = pageImage.bytes;
-          _pdfOriginalWidth = pageImage.width!.toDouble();
-          _pdfOriginalHeight = pageImage.height!.toDouble();
+          _pdfWidth = renderW;
+          _pdfHeight = renderH;
+          _isGoogleMode = false;
         });
-        await _loadKalibrasi();
-        if (autoZoom) {
-          Future.delayed(const Duration(milliseconds: 250), _lokasiSayaDanZoom);
-        }
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal memuat PDF: $e')),
+          SnackBar(
+              content: Text('Gagal memuat PDF: $e'),
+              backgroundColor: Colors.red),
         );
       }
     } finally {
-      if (mounted) setState(() => _loadingPdf = false);
+      if (mounted) setState(() => _isLoadingPdf = false);
     }
   }
 
-  Future<void> _loadKalibrasi() async {
-    final prefs = await SharedPreferences.getInstance();
-    final p = _calPrefix;
-    final lowerName = (_pdfFileName ?? '').toLowerCase();
-
-    double defTop = 0.583760;
-    double defBot = 0.523165;
-    double defLeft = 121.682450;
-    double defRight = 121.768680;
-
-    if (lowerName.contains('mlg')) {
-      defTop = 0.654320;
-      defBot = 0.630530;
-      defLeft = 121.750720;
-      defRight = 121.785760;
-    }
-
-    setState(() {
-      _topLat = prefs.getDouble('${p}_top_lat') ?? defTop;
-      _bottomLat = prefs.getDouble('${p}_bot_lat') ?? defBot;
-      _leftLng = prefs.getDouble('${p}_left_lng') ?? defLeft;
-      _rightLng = prefs.getDouble('${p}_right_lng') ?? defRight;
-      _syncControllers();
-    });
-  }
-
-  void _syncControllers() {
-    _topCtrl.text = _topLat.toStringAsFixed(6);
-    _botCtrl.text = _bottomLat.toStringAsFixed(6);
-    _leftCtrl.text = _leftLng.toStringAsFixed(6);
-    _rightCtrl.text = _rightLng.toStringAsFixed(6);
-  }
-
-  Future<void> _saveKalibrasi() async {
-    final prefs = await SharedPreferences.getInstance();
-    final p = _calPrefix;
-    await prefs.setDouble('${p}_top_lat', _topLat);
-    await prefs.setDouble('${p}_bot_lat', _bottomLat);
-    await prefs.setDouble('${p}_left_lng', _leftLng);
-    await prefs.setDouble('${p}_right_lng', _rightLng);
-  }
-
-  Future<void> _startLiveGps() async {
+  Future<void> _imporAtauGantiPdf() async {
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return;
-
-      LocationPermission perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm != LocationPermission.whileInUse &&
-          perm != LocationPermission.always) {
-        return;
-      }
-
-      final initialPos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.bestForNavigation,
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf'],
       );
-      if (mounted) setState(() => _currentPos = initialPos);
+      if (res == null || res.files.single.path == null) return;
 
-      _liveGpsSub?.cancel();
-      _liveGpsSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 1,
-        ),
-      ).listen((Position pos) {
-        if (!mounted) return;
-        setState(() {
-          _currentPos = pos;
-          if (_isTracking) {
-            _trackPoints.add(pos);
-          }
-        });
-      });
-    } catch (_) {}
-  }
+      final srcFile = File(res.files.single.path!);
+      final origName = res.files.single.name;
 
-  Future<void> _importPdfMap() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    if (result != null && result.files.single.path != null) {
-      final pickedFile = File(result.files.single.path!);
-      final pickedName = result.files.single.name;
-
-      // Salin file PDF ke penyimpanan permanen aplikasi agar tidak perlu impor ulang
+      // Salin ke folder dokumen permanen aplikasi agar TIDAK terhapus otomatis
       final appDir = await getApplicationDocumentsDirectory();
-      final permanentFile = File('${appDir.path}/peta_blok_aktif.pdf');
-      await pickedFile.copy(permanentFile.path);
+      final permFile = File('${appDir.path}/peta_blok_permanen.pdf');
+      await srcFile.copy(permFile.path);
 
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saved_pdf_map_path', permanentFile.path);
-      await prefs.setString('saved_pdf_map_name', pickedName);
+      await prefs.setString(_prefPdfPath, permFile.path);
+      await prefs.setString(_prefPdfName, origName);
 
-      await _renderPdfDariFile(permanentFile, pickedName, autoZoom: true);
+      await _renderPdfFile(permFile.path, origName);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Peta "$origName" tersimpan permanen!'),
+            backgroundColor: const Color(0xFF0E4D1B),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memilih PDF: $e')),
+        );
+      }
     }
   }
-    void _prosesSentuhTitikKalibrasi(
-      Offset localPos, double canvasW, double canvasH) {
-    final normX = (localPos.dx / canvasW).clamp(0.0, 1.0);
-    final normY = (localPos.dy / canvasH).clamp(0.0, 1.0);
-    final stepSekarang = _pickPointStep;
 
-    final latCtrl = TextEditingController(
-      text: _currentPos != null ? _currentPos!.latitude.toStringAsFixed(6) : '',
-    );
-    final lngCtrl = TextEditingController(
-      text:
-          _currentPos != null ? _currentPos!.longitude.toStringAsFixed(6) : '',
-    );
-
-    showDialog(
+  Future<void> _hapusPdfPermanen() async {
+    if (_pdfFilePath == null) return;
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(
-          stepSekarang == 1
-              ? 'Koordinat Titik Referensi 1 (A)'
-              : 'Koordinat Titik Referensi 2 (B)',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Posisi di Peta: ${(normX * 100).toStringAsFixed(1)}%, ${(normY * 100).toStringAsFixed(1)}%',
-              style: const TextStyle(fontSize: 12, color: Colors.black54),
-            ),
-            const SizedBox(height: 8),
-            if (_currentPos != null)
-              OutlinedButton.icon(
-                onPressed: () {
-                  latCtrl.text = _currentPos!.latitude.toStringAsFixed(6);
-                  lngCtrl.text = _currentPos!.longitude.toStringAsFixed(6);
-                },
-                icon: const Icon(Icons.my_location, size: 16),
-                label: Text(
-                  'Isi GPS Saya (±${_currentPos!.accuracy.toStringAsFixed(1)}m)',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: latCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true, signed: true),
-              decoration: const InputDecoration(
-                labelText: 'Latitude (Contoh: 0.541234)',
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: lngCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true, signed: true),
-              decoration: const InputDecoration(
-                labelText: 'Longitude (Contoh: 121.712345)',
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
+        title: const Text('Hapus Peta PDF?'),
+        content: Text(
+            'Peta "$_pdfFileName" akan dihapus dari penyimpanan aplikasi.'),
         actions: [
           TextButton(
-            onPressed: () {
-              setState(() => _pickPointStep = 0);
-              Navigator.pop(ctx);
-            },
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Batal'),
           ),
           ElevatedButton(
-            onPressed: () async {
-              final latVal = double.tryParse(latCtrl.text.replaceAll(',', '.'));
-              final lngVal = double.tryParse(lngCtrl.text.replaceAll(',', '.'));
-              if (latVal == null || lngVal == null) return;
-
-              if (stepSekarang == 1) {
-                setState(() {
-                  _calNormPt1 = Offset(normX, normY);
-                  _calLat1 = latVal;
-                  _calLng1 = lngVal;
-                  _pickPointStep = 2;
-                });
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                        'Titik 1 tersimpan! Sekarang ketuk Titik 2 di sisi lain peta.'),
-                    backgroundColor: Color(0xFF0E4D1B),
-                  ),
-                );
-              } else {
-                setState(() {
-                  _calNormPt2 = Offset(normX, normY);
-                  _calLat2 = latVal;
-                  _calLng2 = lngVal;
-                  _pickPointStep = 0;
-                });
-                Navigator.pop(ctx);
-                await _hitungKalibrasiDuaTitik();
-              }
-            },
-            child:
-                Text(stepSekarang == 1 ? 'Lanjut Titik 2' : 'Hitung Kalibrasi'),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus Peta'),
           ),
         ],
       ),
     );
-  }
 
-  Future<void> _hitungKalibrasiDuaTitik() async {
-    if (_calNormPt1 == null ||
-        _calNormPt2 == null ||
-        _calLat1 == null ||
-        _calLat2 == null ||
-        _calLng1 == null ||
-        _calLng2 == null) {
-      return;
-    }
+    if (ok == true) {
+      try {
+        final f = File(_pdfFilePath!);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
 
-    final dx = _calNormPt2!.dx - _calNormPt1!.dx;
-    final dy = _calNormPt2!.dy - _calNormPt1!.dy;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefPdfPath);
+      await prefs.remove(_prefPdfName);
 
-    if (dx.abs() < 0.03 || dy.abs() < 0.03) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Jarak Titik 1 & Titik 2 terlalu berdekatan! Pilih 2 titik menyilang (diagonal).'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    final lngSpan = (_calLng2! - _calLng1!) / dx;
-    final latSpan = (_calLat1! - _calLat2!) / dy;
-
-    final newLeftLng = _calLng1! - (_calNormPt1!.dx * lngSpan);
-    final newRightLng = newLeftLng + lngSpan;
-    final newTopLat = _calLat1! + (_calNormPt1!.dy * latSpan);
-    final newBottomLat = newTopLat - latSpan;
-
-    setState(() {
-      _leftLng = newLeftLng;
-      _rightLng = newRightLng;
-      _topLat = newTopLat;
-      _bottomLat = newBottomLat;
-      _syncControllers();
-    });
-
-    await _saveKalibrasi();
-    _lokasiSayaDanZoom();
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Kalibrasi 2 Titik Berhasil & Tersimpan Otomatis!'),
-          backgroundColor: Color(0xFF0E4D1B),
-        ),
-      );
-    }
-  }
-
-  void _terapkanPresetPeta(String jenis) async {
-    setState(() {
-      if (jenis == 'MSM_BSP') {
-        _topLat = 0.583760;
-        _bottomLat = 0.523165;
-        _leftLng = 121.682450;
-        _rightLng = 121.768680;
-      } else if (jenis == 'BSP_MLG') {
-        _topLat = 0.654320;
-        _bottomLat = 0.630530;
-        _leftLng = 121.750720;
-        _rightLng = 121.785760;
+      if (mounted) {
+        setState(() {
+          _pdfFilePath = null;
+          _pdfFileName = 'Belum ada Peta PDF';
+          _pdfImageBytes = null;
+        });
       }
-      _syncControllers();
+    }
+  }
+
+  Future<void> _initGpsAwal() async {
+    try {
+      bool enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) return;
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.bestForNavigation,
+        );
+        if (mounted) {
+          setState(() {
+            _curLat = pos.latitude;
+            _curLng = pos.longitude;
+            _curAcc = pos.accuracy;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleTrekGps() async {
+    if (_isTracking) {
+      await _posSub?.cancel();
+      _posSub = null;
+      setState(() => _isTracking = false);
+      await _simpanTrackKeStorage();
+      return;
+    }
+
+    bool enabled = await Geolocator.isLocationServiceEnabled();
+    if (!enabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Aktifkan GPS HP terlebih dahulu!')),
+        );
+      }
+      return;
+    }
+
+    LocationPermission perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      return;
+    }
+
+    setState(() => _isTracking = true);
+
+    _posSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 2,
+      ),
+    ).listen((Position pos) {
+      if (!mounted) return;
+      setState(() {
+        _curLat = pos.latitude;
+        _curLng = pos.longitude;
+        _curAcc = pos.accuracy;
+        _trackPoints.add({'lat': pos.latitude, 'lng': pos.longitude});
+      });
+      _simpanTrackKeStorage();
+
+      if (_isGoogleMode && _gmapCtrl != null) {
+        _gmapCtrl!.animateCamera(
+          gmap.CameraUpdate.newLatLng(
+            gmap.LatLng(pos.latitude, pos.longitude),
+          ),
+        );
+      }
     });
-    await _saveKalibrasi();
-    _lokasiSayaDanZoom();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Kalibrasi Akurat Peta $jenis Diterapkan!'),
-          backgroundColor: const Color(0xFF0E4D1B),
+  }
+
+  Future<void> _simpanTrackKeStorage() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefTrack, jsonEncode(_trackPoints));
+  }
+
+  Future<void> _hapusJalurTrek() async {
+    setState(() => _trackPoints.clear());
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefTrack);
+  }
+    double _hitungJarakTrackMeter() {
+    if (_trackPoints.length < 2) return 0;
+    double total = 0;
+    for (int i = 1; i < _trackPoints.length; i++) {
+      total += Geolocator.distanceBetween(
+        _trackPoints[i - 1]['lat']!,
+        _trackPoints[i - 1]['lng']!,
+        _trackPoints[i]['lat']!,
+        _trackPoints[i]['lng']!,
+      );
+    }
+    return total;
+  }
+
+  Offset _latLngToCanvasOffset(double lat, double lng, double w, double h) {
+    final double xRatio =
+        ((lng - _minLng) / (_maxLng - _minLng)).clamp(0.0, 1.0);
+    final double yRatio =
+        ((_maxLat - lat) / (_maxLat - _minLat)).clamp(0.0, 1.0);
+    return Offset(xRatio * w, yRatio * h);
+  }
+
+  void _zoomKanvas(double factor) {
+    final current = _transformCtrl.value.clone();
+    current.scale(factor);
+    setState(() => _transformCtrl.value = current);
+  }
+
+  void _fokusKeLokasiSaya() {
+    if (_curLat == null || _curLng == null) {
+      _initGpsAwal();
+      return;
+    }
+
+    if (_isGoogleMode && _gmapCtrl != null) {
+      _gmapCtrl!.animateCamera(
+        gmap.CameraUpdate.newLatLngZoom(
+          gmap.LatLng(_curLat!, _curLng!),
+          17.5,
         ),
+      );
+      return;
+    }
+
+    final pt = _latLngToCanvasOffset(_curLat!, _curLng!, _pdfWidth, _pdfHeight);
+    final screenW = MediaQuery.of(context).size.width;
+    const double scale = 2.5;
+    final double tx = (screenW / 2) - (pt.dx * scale);
+    final double ty = 220 - (pt.dy * scale);
+
+    final m = Matrix4.identity()
+      ..translate(tx, ty)
+      ..scale(scale);
+    setState(() => _transformCtrl.value = m);
+  }
+
+  Future<void> _bukaDialogKalibrasi() async {
+    final minLatCtrl = TextEditingController(text: _minLat.toStringAsFixed(6));
+    final maxLatCtrl = TextEditingController(text: _maxLat.toStringAsFixed(6));
+    final minLngCtrl = TextEditingController(text: _minLng.toStringAsFixed(6));
+    final maxLngCtrl = TextEditingController(text: _maxLng.toStringAsFixed(6));
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kalibrasi Batas Peta PDF',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Sesuaikan batas koordinat sudut Peta PDF agar posisi GPS & jalur trek menempel tepat di blok:',
+                style: TextStyle(fontSize: 11, color: Colors.black54),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: maxLatCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Batas Atas (North / Max Lat)',
+                    isDense: true,
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: minLatCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Batas Bawah (South / Min Lat)',
+                    isDense: true,
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: minLngCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Batas Kiri (West / Min Lng)',
+                    isDense: true,
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: maxLngCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Batas Kanan (East / Max Lng)',
+                    isDense: true,
+                    border: OutlineInputBorder()),
+              ),
+              if (_curLat != null && _curLng != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    minLatCtrl.text = (_curLat! - 0.025).toStringAsFixed(6);
+                    maxLatCtrl.text = (_curLat! + 0.025).toStringAsFixed(6);
+                    minLngCtrl.text = (_curLng! - 0.030).toStringAsFixed(6);
+                    maxLngCtrl.text = (_curLng! + 0.030).toStringAsFixed(6);
+                  },
+                  icon: const Icon(Icons.my_location, size: 16),
+                  label: const Text('Pusatkan ke Posisi GPS Saat Ini',
+                      style: TextStyle(fontSize: 11)),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0E4D1B),
+                foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Simpan Kalibrasi'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true) {
+      setState(() {
+        _minLat = double.tryParse(minLatCtrl.text) ?? _minLat;
+        _maxLat = double.tryParse(maxLatCtrl.text) ?? _maxLat;
+        _minLng = double.tryParse(minLngCtrl.text) ?? _minLng;
+        _maxLng = double.tryParse(maxLngCtrl.text) ?? _maxLng;
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefBounds,
+        jsonEncode({
+          'minLat': _minLat,
+          'maxLat': _maxLat,
+          'minLng': _minLng,
+          'maxLng': _maxLng,
+        }),
       );
     }
   }
 
-  Color _getWarnaPinTemuan(InspeksiItem item) {
-    if ((item.temuan['buah_mentah'] ?? 0) > 0 ||
-        (item.temuan['buah_peram'] ?? 0) > 0) {
-      return const Color(0xFFD32F2F);
+  Future<void> _ambilScreenshotPeta() async {
+    try {
+      final boundary = _repaintKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return;
+
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(
+          '${dir.path}/MAP_IPD_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(byteData.buffer.asUint8List());
+
+      widget.onScreenshotCaptured?.call(file.path);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Screenshot Peta Berhasil Disimpan untuk Excel!'),
+            backgroundColor: Color(0xFF0E4D1B),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal screenshot peta: $e')),
+        );
+      }
     }
-    if ((item.temuan['buah_tinggal_pokok'] ?? 0) > 0 ||
-        (item.temuan['buah_tinggal_piringan'] ?? 0) > 0) {
-      return const Color(0xFFF57C00);
-    }
-    if ((item.temuan['brondolan'] ?? 0) > 0) {
-      return const Color(0xFFFBC02D);
-    }
-    if ((item.temuan['pelepah_tidak_susun'] ?? 0) > 0) {
-      return const Color(0xFF7B1FA2);
-    }
-    if ((item.temuan['pelepah_sengkleh'] ?? 0) > 0) {
-      return const Color(0xFF1976D2);
-    }
-    if ((item.temuan['over_pruning'] ?? 0) > 0) {
-      return const Color(0xFF5D4037);
-    }
+  }
+
+  Color _warnaMarkerTemuan(InspeksiItem item) {
+    final denda = item.hitungTotalDenda(widget.daftarKriteria);
+    if (denda == 0) return const Color(0xFF2E7D32);
     for (final k in widget.daftarKriteria) {
       if ((item.temuan[k.kode] ?? 0) > 0) {
         return k.color;
       }
     }
-    return const Color(0xFF2E7D32);
+    return Colors.red;
   }
 
-  String _getLabelTemuanDominan(InspeksiItem item) {
-    final List<String> daftar = [];
-    for (final k in widget.daftarKriteria) {
-      final qty = item.temuan[k.kode] ?? 0;
-      if (qty > 0) {
-        daftar.add('${k.nama}: $qty ${k.satuan}');
-      }
-    }
-    return daftar.isEmpty ? 'Ancak Bersih (0 Temuan)' : daftar.join('\n');
-  }
-
-  Offset _latLngToPixel(double lat, double lng, double canvasW, double canvasH) {
-    final normX = ((lng - _leftLng) / (_rightLng - _leftLng)).clamp(0.0, 1.0);
-    final normY = ((_topLat - lat) / (_topLat - _bottomLat)).clamp(0.0, 1.0);
-    return Offset(normX * canvasW, normY * canvasH);
-  }
-
-  void _toggleTracking() {
-    if (_isTracking) {
-      setState(() => _isTracking = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Rekam Trek BERHENTI (${_trackPoints.length} titik)'),
-          backgroundColor: Colors.orange.shade800,
-        ),
-      );
-    } else {
-      setState(() {
-        _isTracking = true;
-        if (_currentPos != null) _trackPoints.add(_currentPos!);
-      });
-    }
-  }
-
-  void _zoomIn() {
-    if (_isSatelliteMode) {
-      final zoom = _satMapController.camera.zoom + 1.0;
-      _satMapController.move(
-          _satMapController.camera.center, zoom.clamp(3.0, 19.0));
-      return;
-    }
-    final current = _transformController.value.clone();
-    if (current.getMaxScaleOnAxis() < 16.0) {
-      _transformController.value = current..scale(1.35);
-    }
-  }
-
-  void _zoomOut() {
-    if (_isSatelliteMode) {
-      final zoom = _satMapController.camera.zoom - 1.0;
-      _satMapController.move(
-          _satMapController.camera.center, zoom.clamp(3.0, 19.0));
-      return;
-    }
-    final current = _transformController.value.clone();
-    if (current.getMaxScaleOnAxis() > 0.5) {
-      _transformController.value = current..scale(0.75);
-    }
-  }
-
-  Future<void> _lokasiSayaDanZoom() async {
-    await _startLiveGps();
-    if (!mounted || _currentPos == null) return;
-
-    if (_isSatelliteMode) {
-      _satMapController.move(
-        LatLng(_currentPos!.latitude, _currentPos!.longitude),
-        17.2,
-      );
-      return;
-    }
-
-    final viewSize = MediaQuery.of(context).size;
-    final aspect = _pdfOriginalHeight / _pdfOriginalWidth;
-    final canvasW = viewSize.width;
-    final canvasH = viewSize.width * aspect;
-
-    final targetPt = _latLngToPixel(
-      _currentPos!.latitude,
-      _currentPos!.longitude,
-      canvasW,
-      canvasH,
-    );
-
-    const double zoomScale = 3.5;
-    final tx = (viewSize.width / 2) - (targetPt.dx * zoomScale);
-    final ty = (viewSize.height / 2.6) - (targetPt.dy * zoomScale);
-
-    setState(() {
-      _transformController.value = Matrix4.identity()
-        ..translate(tx, ty)
-        ..scale(zoomScale);
-    });
-  }
-
-  Future<void> _captureScreenshotMap() async {
-    try {
-      final boundary = _mapCaptureKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
-      if (boundary == null) return;
-      final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData != null) {
-        final dir = await getTemporaryDirectory();
-        final file = File(
-          '${dir.path}/SS_Map_IPD_${DateTime.now().millisecondsSinceEpoch}.png',
-        );
-        await file.writeAsBytes(byteData.buffer.asUint8List());
-        widget.onScreenshotCaptured?.call(file.path);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Screenshot Peta tersimpan untuk Sheet 3 Excel!'),
-              backgroundColor: Color(0xFF0E4D1B),
-            ),
-          );
-        }
-      }
-    } catch (_) {}
-  }
-
-  void _tampilkanDetailPin(InspeksiItem item) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.location_on, color: _getWarnaPinTemuan(item)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${item.pemanen} • Blok ${item.blok}',
-                style:
-                    const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Tanggal: ${item.tanggal}',
-                style: const TextStyle(fontSize: 12)),
-            Text(
-              'GPS: ${(item.lat ?? 0).toStringAsFixed(6)}, ${(item.lng ?? 0).toStringAsFixed(6)}',
-              style: const TextStyle(fontSize: 12, color: Colors.black54),
-            ),
-            const Divider(),
-            Text(
-              _getLabelTemuanDominan(item),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Total Denda: Rp ${item.hitungTotalDenda(widget.daftarKriteria)}',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, color: Color(0xFFB71C1C)),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Tutup'),
+  Set<gmap.Marker> _buildGoogleMarkers() {
+    final Set<gmap.Marker> markers = {};
+    for (final item in widget.daftarTemuan) {
+      if (item.lat == null || item.lng == null) continue;
+      final denda = item.hitungTotalDenda(widget.daftarKriteria);
+      markers.add(
+        gmap.Marker(
+          markerId: gmap.MarkerId(item.id),
+          position: gmap.LatLng(item.lat!, item.lng!),
+          infoWindow: gmap.InfoWindow(
+            title: '${item.pemanen} (Blok ${item.blok})',
+            snippet: 'Denda: Rp $denda | Losses: ${item.estimasiLossesKg.toStringAsFixed(2)} Kg',
           ),
-        ],
+        ),
+      );
+    }
+    return markers;
+  }
+
+  Set<gmap.Polyline> _buildGooglePolylines() {
+    if (_trackPoints.length < 2) return {};
+    return {
+      gmap.Polyline(
+        polylineId: const gmap.PolylineId('trek_gps_ipd'),
+        color: Colors.cyanAccent,
+        width: 5,
+        points: _trackPoints
+            .map((p) => gmap.LatLng(p['lat']!, p['lng']!))
+            .toList(),
       ),
-    );
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final screenW = MediaQuery.of(context).size.width;
-    final aspect = _pdfOriginalHeight / _pdfOriginalWidth;
-    final canvasW = screenW;
-    final canvasH = screenW * aspect;
+    final double jarakMeter = _hitungJarakTrackMeter();
 
-    final validTemuan = widget.daftarTemuan
-        .where(
-            (e) => e.lat != null && e.lng != null && (e.lat != 0 || e.lng != 0))
-        .toList();
-
-    return Stack(
+    return Column(
       children: [
-        RepaintBoundary(
-          key: _mapCaptureKey,
-          child: Container(
-            width: double.infinity,
-            height: double.infinity,
-            color: const Color(0xFFE5ECE5),
-            child: _isSatelliteMode
-                ? FlutterMap(
-                    mapController: _satMapController,
-                    options: MapOptions(
-                      initialCenter: _currentPos != null
-                          ? LatLng(
-                              _currentPos!.latitude, _currentPos!.longitude)
-                          : const LatLng(0.553500, 121.725500),
-                      initialZoom: 16.0,
-                    ),
-                    children: [
-                      TileLayer(
-                        urlTemplate:
-                            'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                        userAgentPackageName: 'com.kencana.ipd_plasma',
-                      ),
-                      if (_trackPoints.length > 1)
-                        PolylineLayer(
-                          polylines: [
-                            Polyline(
-                              points: _trackPoints
-                                  .map((p) => LatLng(p.latitude, p.longitude))
-                                  .toList(),
-                              color: Colors.cyanAccent,
-                              strokeWidth: 1.5,
-                            ),
-                          ],
-                        ),
-                      MarkerLayer(
-                        markers: [
-                          ...validTemuan.map((item) {
-                            final pinColor = _getWarnaPinTemuan(item);
-                            return Marker(
-                              point: LatLng(item.lat!, item.lng!),
-                              width: 14,
-                              height: 14,
-                              child: GestureDetector(
-                                onTap: () => _tampilkanDetailPin(item),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: pinColor,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                        color: Colors.white, width: 1.0),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }),
-                          if (_currentPos != null)
-                            Marker(
-                              point: LatLng(_currentPos!.latitude,
-                                  _currentPos!.longitude),
-                              width: 10,
-                              height: 10,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.blueAccent,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                      color: Colors.white, width: 1.0),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  )
-                : _loadingPdf
-                    ? const Center(child: CircularProgressIndicator())
-                    : _pdfImageBytes == null
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(22),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(0.08),
-                                          blurRadius: 14,
-                                        ),
-                                      ],
-                                    ),
-                                    child: const Icon(Icons.map_rounded,
-                                        size: 64, color: Color(0xFF0E4D1B)),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  const Text(
-                                    'KANVAS PETA BLOK (PDF & SATELIT)',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  const Text(
-                                    'Impor Peta Ancak MSM BSP atau Peta Ancak BSP MLG. Peta tersimpan otomatis di HP.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                        color: Colors.black54, fontSize: 12),
-                                  ),
-                                  const SizedBox(height: 18),
-                                  ElevatedButton.icon(
-                                    onPressed: _importPdfMap,
-                                    icon: const Icon(Icons.upload_file),
-                                    label: const Text('IMPOR FILE PETA.PDF'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        : InteractiveViewer(
-                            transformationController: _transformController,
-                            minScale: 0.5,
-                            maxScale: 16.0,
-                            boundaryMargin: const EdgeInsets.all(260),
-                            child: Center(
-                              child: GestureDetector(
-                                onTapUp: _pickPointStep > 0
-                                    ? (details) => _prosesSentuhTitikKalibrasi(
-                                        details.localPosition, canvasW, canvasH)
-                                    : null,
-                                child: SizedBox(
-                                  width: canvasW,
-                                  height: canvasH,
-                                  child: Stack(
-                                    children: [
-          Image.memory(
-                                        _pdfImageBytes!,
-                                        width: canvasW,
-                                        height: canvasH,
-                                        fit: BoxFit.fill,
-                                      ),
-                                      CustomPaint(
-                                        size: Size(canvasW, canvasH),
-                                        painter: _PdfTrackPainter(
-                                          trackPoints: _trackPoints,
-                                          currentPos: _currentPos,
-                                          latLngToPixel: (lat, lng) =>
-                                              _latLngToPixel(
-                                                  lat, lng, canvasW, canvasH),
-                                        ),
-                                      ),
-                                      ...validTemuan.map((item) {
-                                        final pt = _latLngToPixel(item.lat!,
-                                            item.lng!, canvasW, canvasH);
-                                        final pinColor =
-                                            _getWarnaPinTemuan(item);
-                                        return Positioned(
-                                          left: pt.dx - 4.5,
-                                          top: pt.dy - 4.5,
-                                          child: GestureDetector(
-                                            onTap: () =>
-                                                _tampilkanDetailPin(item),
-                                            child: Container(
-                                              width: 9,
-                                              height: 9,
-                                              decoration: BoxDecoration(
-                                                color: pinColor,
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                    color: Colors.white,
-                                                    width: 0.8),
-                                              ),
-                                            ),
-                                          ),
-                                        );
-                                      }),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+        // HEADER KONTROL PETA (Mode Google/PDF, Impor/Ganti, Hapus, Kalibrasi)
+        Container(
+          margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF14451E),
+            borderRadius: BorderRadius.circular(14),
           ),
-        ),
-        Positioned(
-          top: 10,
-          left: 10,
-          right: 10,
           child: Column(
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0B3D14).withOpacity(0.92),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black26, blurRadius: 6)
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _isTracking
-                          ? Icons.fiber_manual_record
-                          : Icons.gps_fixed,
-                      color:
-                          _isTracking ? Colors.redAccent : Colors.greenAccent,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _isSatelliteMode
-                                ? 'GOOGLE SATELIT HYBRID'
-                                : (_pdfFileName ?? 'Kanvas Peta.PDF'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+              Row(
+                children: [
+                  const Icon(Icons.my_location,
+                      color: Colors.greenAccent, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _isGoogleMode
+                              ? 'Google Satelit Hybrid'
+                              : _pdfFileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
                               color: Colors.amberAccent,
                               fontWeight: FontWeight.bold,
-                              fontSize: 11,
-                            ),
-                          ),
-                          Text(
-                            _currentPos != null
-                                ? '${_currentPos!.latitude.toStringAsFixed(6)}, ${_currentPos!.longitude.toStringAsFixed(6)} (±${_currentPos!.accuracy.toStringAsFixed(0)}m)'
-                                : 'Mencari GPS...',
-                            style: const TextStyle(
-                                color: Colors.white, fontSize: 10),
-                          ),
-                        ],
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        setState(() {
-                          _isSatelliteMode = !_isSatelliteMode;
-                        });
-                        Future.delayed(const Duration(milliseconds: 200),
-                            _lokasiSayaDanZoom);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.16),
-                          borderRadius: BorderRadius.circular(8),
+                              fontSize: 12),
                         ),
-                        child: Text(
-                          _isSatelliteMode ? 'Ke PDF' : 'Satelit',
+                        Text(
+                          _curLat != null
+                              ? '${_curLat!.toStringAsFixed(6)}, ${_curLng!.toStringAsFixed(6)} (±${_curAcc.toStringAsFixed(0)}m) • Trek: ${jarakMeter.toStringAsFixed(0)}m'
+                              : 'Mencari sinyal GPS...',
                           style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
+                              color: Colors.white70, fontSize: 10),
                         ),
+                      ],
+                    ),
+                  ),
+                  // Tombol Ubah ke Google Map / Peta PDF
+                  InkWell(
+                    onTap: () =>
+                        setState(() => _isGoogleMode = !_isGoogleMode),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.16),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white30),
+                      ),
+                      child: Text(
+                        _isGoogleMode ? 'Peta PDF' : 'Google Map',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      icon: const Icon(Icons.folder_open,
-                          color: Colors.white, size: 20),
-                      tooltip: 'Impor Peta.PDF',
-                      onPressed: _importPdfMap,
-                      constraints: const BoxConstraints(),
-                      padding: const EdgeInsets.all(6),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        _showKalibrasiPanel ? Icons.close : Icons.tune,
-                        color: Colors.amberAccent,
-                        size: 20,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _imporAtauGantiPdf,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.amber.shade700,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        minimumSize: const Size(0, 32),
                       ),
-                      tooltip: 'Kalibrasi Lokasi',
-                      onPressed: () {
-                        setState(() {
-                          _showKalibrasiPanel = !_showKalibrasiPanel;
-                        });
-                      },
-                      constraints: const BoxConstraints(),
-                      padding: const EdgeInsets.all(6),
+                      icon: const Icon(Icons.folder_open, size: 15),
+                      label: Text(
+                        _pdfFilePath == null ? 'Impor PDF' : 'Ganti PDF',
+                        style: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                  if (_pdfFilePath != null) ...[
+                    const SizedBox(width: 6),
+                    ElevatedButton.icon(
+                      onPressed: _hapusPdfPermanen,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red.shade700,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 6, horizontal: 10),
+                        minimumSize: const Size(0, 32),
+                      ),
+                      icon: const Icon(Icons.delete_forever, size: 15),
+                      label: const Text('Hapus',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  ElevatedButton.icon(
+                    onPressed: _bukaDialogKalibrasi,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.teal.shade700,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 6, horizontal: 10),
+                      minimumSize: const Size(0, 32),
+                    ),
+                    icon: const Icon(Icons.tune, size: 15),
+                    label: const Text('Kalibrasi',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // LEGENDA KATEGORI TEMUAN (TIDAK DIUBAH SAMA SEKALI)
+        Container(
+          height: 30,
+          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.black12),
+          ),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: widget.daftarKriteria.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (ctx, idx) {
+              final k = widget.daftarKriteria[idx];
+              return Row(
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: k.color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    k.nama,
+                    style: const TextStyle(
+                        fontSize: 10, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+
+        // KANVAS PETA UTAMA (UKURAN & RASIO PENUH SESUAI PETA PDF)
+        Expanded(
+          child: Stack(
+            children: [
+              RepaintBoundary(
+                key: _repaintKey,
+                child: _isGoogleMode
+                    ? gmap.GoogleMap(
+                        initialCameraPosition: gmap.CameraPosition(
+                          target: gmap.LatLng(
+                            _curLat ?? 0.545076,
+                            _curLng ?? 121.709986,
+                          ),
+                          zoom: 16.0,
+                        ),
+                        mapType: gmap.MapType.hybrid,
+                        myLocationEnabled: true,
+                        myLocationButtonEnabled: false,
+                        markers: _buildGoogleMarkers(),
+                        polylines: _buildGooglePolylines(),
+                        onMapCreated: (c) => _gmapCtrl = c,
+                      )
+                    : _isLoadingPdf
+                        ? const Center(child: CircularProgressIndicator())
+                        : _pdfImageBytes == null
+                            ? Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.picture_as_pdf,
+                                        size: 56, color: Colors.black38),
+                                    const SizedBox(height: 8),
+                                    const Text(
+                                      'Belum ada Peta PDF Blok yang diimpor.',
+                                      style: TextStyle(color: Colors.black54),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    ElevatedButton.icon(
+                                      onPressed: _imporAtauGantiPdf,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor:
+                                            const Color(0xFF0E4D1B),
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      icon: const Icon(Icons.upload_file),
+                                      label: const Text('Impor Peta PDF Blok'),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Container(
+                                color: Colors.white,
+                                alignment: Alignment.center,
+                                child: InteractiveViewer(
+                                  transformationController: _transformCtrl,
+                                  minScale: 0.5,
+                                  maxScale: 14.0,
+                                  boundaryMargin: const EdgeInsets.all(80),
+                                  child: AspectRatio(
+                                    aspectRatio: _pdfWidth / _pdfHeight,
+                                    child: LayoutBuilder(
+                                      builder: (ctx, box) {
+                                        final double cw = box.maxWidth;
+                                        final double ch = box.maxHeight;
+                                        final List<Offset> trackOffsets =
+                                            _trackPoints
+                                                .map((p) =>
+                                                    _latLngToCanvasOffset(
+                                                        p['lat']!,
+                                                        p['lng']!,
+                                                        cw,
+                                                        ch))
+                                                .toList();
+
+                                        return Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            Image.memory(
+                                              _pdfImageBytes!,
+                                              fit: BoxFit.fill,
+                                            ),
+                                            // Jalur Trek GPS
+                                            if (trackOffsets.length >= 2)
+                                              CustomPaint(
+                                                painter: _GpsTrackPainter(
+                                                    trackOffsets),
+                                              ),
+                                            // Marker Titik Temuan IPD
+                                            ...widget.daftarTemuan
+                                                .where((it) =>
+                                                    it.lat != null &&
+                                                    it.lng != null)
+                                                .map((it) {
+                                              final pos =
+                                                  _latLngToCanvasOffset(
+                                                      it.lat!,
+                                                      it.lng!,
+                                                      cw,
+                                                      ch);
+                                              return Positioned(
+                                                left: pos.dx - 7,
+                                                top: pos.dy - 7,
+                                                child: Tooltip(
+                                                  message:
+                                                      '${it.pemanen} (${it.blok})',
+                                                  child: Container(
+                                                    width: 14,
+                                                    height: 14,
+                                                    decoration: BoxDecoration(
+                                                      color:
+                                                          _warnaMarkerTemuan(
+                                                              it),
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                          color: Colors.white,
+                                                          width: 2),
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            }),
+                                            // Titik Posisi GPS Real-Time
+                                            if (_curLat != null &&
+                                                _curLng != null)
+                                              Builder(
+                                                builder: (_) {
+                                                  final me =
+                                                      _latLngToCanvasOffset(
+                                                          _curLat!,
+                                                          _curLng!,
+                                                          cw,
+                                                          ch);
+                                                  return Positioned(
+                                                    left: me.dx - 8,
+                                                    top: me.dy - 8,
+                                                    child: Container(
+                                                      width: 16,
+                                                      height: 16,
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.blue,
+                                                        shape: BoxShape.circle,
+                                                        border: Border.all(
+                                                            color: Colors.white,
+                                                            width: 2.5),
+                                                        boxShadow: const [
+                                                          BoxShadow(
+                                                              color: Colors
+                                                                  .black38,
+                                                              blurRadius: 4),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+              ),
+
+              // TOMBOL ZOOM & FOKUS GPS DI KANAN BAWAH KANVAS
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: Column(
+                  children: [
+                    if (!_isGoogleMode && _pdfImageBytes != null) ...[
+                      FloatingActionButton.small(
+                        heroTag: 'zoom_in_pdf',
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black87,
+                        onPressed: () => _zoomKanvas(1.35),
+                        child: const Icon(Icons.add),
+                      ),
+                      const SizedBox(height: 6),
+                      FloatingActionButton.small(
+                        heroTag: 'zoom_out_pdf',
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black87,
+                        onPressed: () => _zoomKanvas(0.75),
+                        child: const Icon(Icons.remove),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    FloatingActionButton.small(
+                      heroTag: 'gps_focus_btn',
+                      backgroundColor: const Color(0xFF14451E),
+                      foregroundColor: Colors.white,
+                      onPressed: _fokusKeLokasiSaya,
+                      child: const Icon(Icons.my_location),
                     ),
                   ],
                 ),
               ),
-              if (_pickPointStep > 0)
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.shade900,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.touch_app,
-                          color: Colors.white, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _pickPointStep == 1
-                              ? 'SENTUH TITIK REFERENSI 1 DI PETA'
-                              : 'SENTUH TITIK REFERENSI 2 DI PETA',
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 11),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: () => setState(() => _pickPointStep = 0),
-                        child: const Text('Batal',
-                            style: TextStyle(
-                                color: Colors.amberAccent,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 11)),
-                      ),
-                    ],
-                  ),
-                ),
-              Container(
-                margin: const EdgeInsets.only(top: 6),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.92),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _legendDot(const Color(0xFFD32F2F), 'Mentah'),
-                      _legendDot(const Color(0xFFF57C00), 'Tinggal'),
-                      _legendDot(const Color(0xFFFBC02D), 'Brondolan'),
-                      _legendDot(const Color(0xFF7B1FA2), 'Pelepah'),
-                      _legendDot(const Color(0xFF1976D2), 'Sengkleh'),
-                      _legendDot(const Color(0xFF5D4037), 'OverPrun'),
-                      _legendDot(const Color(0xFF2E7D32), 'Bersih'),
-                    ],
-                  ),
-                ),
-              ),
-              if (_showKalibrasiPanel)
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.97),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF0E4D1B)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'PRESET KALIBRASI PETA KENCANA (UTM 51N)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 11,
-                          color: Color(0xFF0E4D1B),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: () => _terapkanPresetPeta('MSM_BSP'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0E4D1B),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 8),
-                              ),
-                              child: const Text('Peta MSM BSP (E & F)',
-                                  style: TextStyle(fontSize: 11)),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: () => _terapkanPresetPeta('BSP_MLG'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1E6B2D),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 8),
-                              ),
-                              child: const Text('Peta BSP MLG (Blok D)',
-                                  style: TextStyle(fontSize: 11)),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            _showKalibrasiPanel = false;
-                            _pickPointStep = 1;
-                          });
-                        },
-                        icon: const Icon(Icons.pin_drop, size: 16),
-                        label: const Text('Kalibrasi Sentuh 2 Titik Manual',
-                            style: TextStyle(fontSize: 11)),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _topCtrl,
-                              style: const TextStyle(fontSize: 11),
-                              decoration: const InputDecoration(
-                                labelText: 'Lat Atas',
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: TextField(
-                              controller: _botCtrl,
-                              style: const TextStyle(fontSize: 11),
-                              decoration: const InputDecoration(
-                                labelText: 'Lat Bawah',
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _leftCtrl,
-                              style: const TextStyle(fontSize: 11),
-                              decoration: const InputDecoration(
-                                labelText: 'Lng Kiri',
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: TextField(
-                              controller: _rightCtrl,
-                              style: const TextStyle(fontSize: 11),
-                              decoration: const InputDecoration(
-                                labelText: 'Lng Kanan',
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          ElevatedButton(
-                            onPressed: () async {
-                              setState(() {
-                                _topLat =
-                                    double.tryParse(_topCtrl.text) ?? _topLat;
-                                _bottomLat = double.tryParse(_botCtrl.text) ??
-                                    _bottomLat;
-                                _leftLng = double.tryParse(_leftCtrl.text) ??
-                                    _leftLng;
-                                _rightLng = double.tryParse(_rightCtrl.text) ??
-                                    _rightLng;
-                                _showKalibrasiPanel = false;
-                              });
-                              await _saveKalibrasi();
-                              _lokasiSayaDanZoom();
-                            },
-                            style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 10),
-                            ),
-                            child: const Text('Terapkan',
-                                style: TextStyle(fontSize: 11)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
             ],
           ),
         ),
-        Positioned(
-          right: 12,
-          bottom: 84,
-          child: Column(
-            children: [
-              FloatingActionButton.small(
-                heroTag: 'btn_zoom_in_pro',
-                backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF0E4D1B),
-                onPressed: _zoomIn,
-                child: const Icon(Icons.add),
-              ),
-              const SizedBox(height: 6),
-              FloatingActionButton.small(
-                heroTag: 'btn_zoom_out_pro',
-                backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF0E4D1B),
-                onPressed: _zoomOut,
-                child: const Icon(Icons.remove),
-              ),
-              const SizedBox(height: 10),
-              FloatingActionButton(
-                heroTag: 'btn_my_loc_pro',
-                backgroundColor: const Color(0xFF0E4D1B),
-                foregroundColor: Colors.white,
-                onPressed: _lokasiSayaDanZoom,
-                child: const Icon(Icons.my_location),
-              ),
-            ],
-          ),
-        ),
-        Positioned(
-          left: 12,
-          right: 12,
-          bottom: 14,
+
+        // TOMBOL BAWAH: TREK GPS ON/STOP, RESET TREK, & SS MAP
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
           child: Row(
             children: [
               Expanded(
+                flex: 3,
                 child: ElevatedButton.icon(
-                  onPressed: _toggleTracking,
+                  onPressed: _toggleTrekGps,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _isTracking
                         ? Colors.red.shade700
-                        : const Color(0xFF0E4D1B),
+                        : const Color(0xFF14451E),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
-                  icon:
-                      Icon(_isTracking ? Icons.stop_circle : Icons.play_arrow),
+                  icon: Icon(_isTracking ? Icons.stop : Icons.play_arrow),
                   label: Text(
-                    _isTracking ? 'STOP TREK' : 'TREK GPS ON',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    _isTracking ? 'STOP TREK GPS' : 'TREK GPS ON',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 12),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              ElevatedButton.icon(
-                onPressed: _captureScreenshotMap,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.amber.shade800,
+              if (_trackPoints.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                ElevatedButton(
+                  onPressed: _hapusJalurTrek,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.grey.shade700,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Icon(Icons.refresh, size: 18),
                 ),
-                icon: const Icon(Icons.screenshot),
-                label: const Text('SS MAP'),
+              ],
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: ElevatedButton.icon(
+                  onPressed: _ambilScreenshotPeta,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.amber.shade800,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.screenshot, size: 18),
+                  label: const Text(
+                    'SS MAP',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
               ),
             ],
           ),
@@ -1209,79 +1004,38 @@ class _PdfMapViewState extends State<PdfMapView> {
       ],
     );
   }
-
-  Widget _legendDot(Color color, String label) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 10),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
-          Text(label,
-              style:
-                  const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-        ],
-      ),
-    );
-  }
 }
 
-class _PdfTrackPainter extends CustomPainter {
-  final List<Position> trackPoints;
-  final Position? currentPos;
-  final Offset Function(double lat, double lng) latLngToPixel;
-
-  _PdfTrackPainter({
-    required this.trackPoints,
-    required this.currentPos,
-    required this.latLngToPixel,
-  });
+class _GpsTrackPainter extends CustomPainter {
+  final List<Offset> points;
+  _GpsTrackPainter(this.points);
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (trackPoints.length > 1) {
-      final trackPaint = Paint()
-        ..color = Colors.blueAccent
-        ..strokeWidth = 0.8
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
+    if (points.length < 2) return;
+    final outlinePaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 4.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
 
-      final path = ui.Path();
-      for (int i = 0; i < trackPoints.length; i++) {
-        final pt =
-            latLngToPixel(trackPoints[i].latitude, trackPoints[i].longitude);
-        if (i == 0) {
-          path.moveTo(pt.dx, pt.dy);
-        } else {
-          path.lineTo(pt.dx, pt.dy);
-        }
-      }
-      canvas.drawPath(path, trackPaint);
+    final trackPaint = Paint()
+      ..color = const Color(0xFF0066FF)
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
     }
 
-    if (currentPos != null) {
-      final myOffset =
-          latLngToPixel(currentPos!.latitude, currentPos!.longitude);
-      // Pointer lokasi diperkecil 5x lipat agar tidak menutupi nomor blok
-      canvas.drawCircle(
-          myOffset, 3.0, Paint()..color = Colors.blue.withOpacity(0.28));
-      canvas.drawCircle(myOffset, 1.1, Paint()..color = Colors.blue.shade700);
-      canvas.drawCircle(
-        myOffset,
-        1.1,
-        Paint()
-          ..color = Colors.white
-          ..strokeWidth = 0.5
-          ..style = PaintingStyle.stroke,
-      );
-    }
+    canvas.drawPath(path, outlinePaint);
+    canvas.drawPath(path, trackPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _PdfTrackPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _GpsTrackPainter oldDelegate) => true;
 }
