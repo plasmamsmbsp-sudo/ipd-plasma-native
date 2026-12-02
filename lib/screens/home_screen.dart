@@ -20,9 +20,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
-  MasterDatabase _master = MasterDatabase.defaultData();
+  MasterDatabase _master = MasterDatabase.fromJson({});
   List<InspeksiItem> _daftarTemuan = [];
-  List<KriteriaIpd> _daftarKriteria = [];
   bool _isLoading = true;
   bool _isSyncing = false;
   String? _lastMapScreenshotPath;
@@ -33,6 +32,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _selectedPemanen = '';
   String _selectedMandor = '';
   String _selectedKerani = '';
+  int _pokokSampel = 10;
+  double _bjr = 15.0;
 
   final Map<String, int> _inputTemuan = {};
   final List<String> _fotoPaths = [];
@@ -41,6 +42,10 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _gettingGps = false;
 
   final ImagePicker _picker = ImagePicker();
+
+  List<KriteriaIpd> get _daftarKriteria => _master.daftarKriteria.isNotEmpty
+      ? _master.daftarKriteria
+      : kDefaultKriteria;
 
   @override
   void initState() {
@@ -51,27 +56,28 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _initData() async {
     final loadedMaster = await StorageService.loadMaster();
     final loadedTemuan = await StorageService.loadInspeksi();
-    final loadedKriteria = await StorageService.loadKriteria();
 
     if (!mounted) return;
     setState(() {
       _master = loadedMaster;
       _daftarTemuan = loadedTemuan;
-      _daftarKriteria =
-          loadedKriteria.isNotEmpty ? loadedKriteria : kDaftarKriteria;
 
-      _selectedPt =
-          _master.listPt.isNotEmpty ? _master.listPt.first : _master.pt;
-      _selectedAfdeling = _master.listAfdeling.isNotEmpty
-          ? _master.listAfdeling.first
+      _selectedPt = _master.daftarPt.isNotEmpty
+          ? _master.daftarPt.first
+          : _master.namaPt;
+      _selectedAfdeling = _master.daftarAfdeling.isNotEmpty
+          ? _master.daftarAfdeling.first
           : _master.afdeling;
-      _selectedBlok = _master.listBlok.isNotEmpty ? _master.listBlok.first : '';
-      _selectedPemanen =
-          _master.listPemanen.isNotEmpty ? _master.listPemanen.first : '';
-      _selectedMandor =
-          _master.listMandor.isNotEmpty ? _master.listMandor.first : '';
+      _selectedBlok =
+          _master.daftarBlok.isNotEmpty ? _master.daftarBlok.first : 'A01';
+      _selectedPemanen = _master.daftarPemanen.isNotEmpty
+          ? _master.daftarPemanen.first
+          : 'Pemanen 1';
+      _selectedMandor = _master.daftarMandor.isNotEmpty
+          ? _master.daftarMandor.first
+          : 'Mas Budi';
       _selectedKerani =
-          _master.listKerani.isNotEmpty ? _master.listKerani.first : '';
+          _master.daftarKerani.isNotEmpty ? _master.daftarKerani.first : 'Ebhy';
 
       _resetInputForm();
       _isLoading = false;
@@ -148,15 +154,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return total;
   }
 
-  double _hitungLossesItem(Map<String, int> temuan) {
-    final int btp =
-        (temuan['buah_tinggal_pokok'] ?? 0) + (temuan['btp'] ?? 0);
-    final int btc =
-        (temuan['buah_tinggal_piringan'] ?? 0) + (temuan['btc'] ?? 0);
-    final int brdt = (temuan['brondolan'] ?? 0) + (temuan['brdt'] ?? 0);
-    return ((btp + btc) * 15.0) + (brdt * 0.015);
-  }
-
   Future<void> _simpanInspeksi() async {
     if (_selectedPemanen.isEmpty || _selectedBlok.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -183,10 +180,12 @@ class _HomeScreenState extends State<HomeScreen> {
       pemanen: _selectedPemanen,
       mandor: _selectedMandor,
       kerani: _selectedKerani,
-      temuan: Map<String, int>.from(_inputTemuan),
-      fotoPaths: List<String>.from(_fotoPaths),
+      pokokSampel: _pokokSampel,
+      bjr: _bjr,
       lat: _currentLat,
       lng: _currentLng,
+      temuan: Map<String, int>.from(_inputTemuan),
+      fotoPaths: List<String>.from(_fotoPaths),
     );
 
     setState(() {
@@ -205,7 +204,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
   }
-    void _kirimLaporanWhatsapp() {
+
+  void _kirimLaporanWhatsapp() {
     if (_daftarTemuan.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Belum ada data inspeksi untuk dikirim.')),
@@ -229,7 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (int i = 0; i < _daftarTemuan.length; i++) {
       final item = _daftarTemuan[i];
       final int dendaItem = item.hitungTotalDenda(_daftarKriteria);
-      final double lossesItem = _hitungLossesItem(item.temuan);
+      final double lossesItem = item.estimasiLossesKg;
       totalDendaKeseluruhan += dendaItem;
       totalLossesKeseluruhan += lossesItem;
 
@@ -282,7 +282,6 @@ class _HomeScreenState extends State<HomeScreen> {
       final ok = await SheetsService.syncToSheets(
         master: _master,
         items: _daftarTemuan,
-        kriteria: _daftarKriteria,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -332,30 +331,30 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (_) => MasterDataScreen(
           master: _master,
-          kriteria: _daftarKriteria,
-          onSaved: (updatedMaster, updatedKriteria) async {
+          onSaved: (updatedMaster) async {
             setState(() {
               _master = updatedMaster;
-              _daftarKriteria = updatedKriteria;
-              _selectedPt = _master.listPt.isNotEmpty
-                  ? _master.listPt.first
-                  : _master.pt;
-              _selectedAfdeling = _master.listAfdeling.isNotEmpty
-                  ? _master.listAfdeling.first
+              _selectedPt = _master.daftarPt.isNotEmpty
+                  ? _master.daftarPt.first
+                  : _master.namaPt;
+              _selectedAfdeling = _master.daftarAfdeling.isNotEmpty
+                  ? _master.daftarAfdeling.first
                   : _master.afdeling;
-              _selectedBlok =
-                  _master.listBlok.isNotEmpty ? _master.listBlok.first : '';
-              _selectedPemanen = _master.listPemanen.isNotEmpty
-                  ? _master.listPemanen.first
+              _selectedBlok = _master.daftarBlok.isNotEmpty
+                  ? _master.daftarBlok.first
                   : '';
-              _selectedMandor =
-                  _master.listMandor.isNotEmpty ? _master.listMandor.first : '';
-              _selectedKerani =
-                  _master.listKerani.isNotEmpty ? _master.listKerani.first : '';
+              _selectedPemanen = _master.daftarPemanen.isNotEmpty
+                  ? _master.daftarPemanen.first
+                  : '';
+              _selectedMandor = _master.daftarMandor.isNotEmpty
+                  ? _master.daftarMandor.first
+                  : '';
+              _selectedKerani = _master.daftarKerani.isNotEmpty
+                  ? _master.daftarKerani.first
+                  : '';
               _resetInputForm();
             });
             await StorageService.saveMaster(updatedMaster);
-            await StorageService.saveKriteria(updatedKriteria);
           },
         ),
       ),
@@ -495,7 +494,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'PT',
                         value: _selectedPt,
-                        items: _master.listPt,
+                        items: _master.daftarPt,
                         onChanged: (v) => setState(() => _selectedPt = v ?? ''),
                       ),
                     ),
@@ -504,7 +503,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'Afdeling',
                         value: _selectedAfdeling,
-                        items: _master.listAfdeling,
+                        items: _master.daftarAfdeling,
                         onChanged: (v) =>
                             setState(() => _selectedAfdeling = v ?? ''),
                       ),
@@ -518,7 +517,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'Blok',
                         value: _selectedBlok,
-                        items: _master.listBlok,
+                        items: _master.daftarBlok,
                         onChanged: (v) =>
                             setState(() => _selectedBlok = v ?? ''),
                       ),
@@ -528,7 +527,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'Pemanen',
                         value: _selectedPemanen,
-                        items: _master.listPemanen,
+                        items: _master.daftarPemanen,
                         onChanged: (v) =>
                             setState(() => _selectedPemanen = v ?? ''),
                       ),
@@ -542,7 +541,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'Mandor Panen',
                         value: _selectedMandor,
-                        items: _master.listMandor,
+                        items: _master.daftarMandor,
                         onChanged: (v) =>
                             setState(() => _selectedMandor = v ?? ''),
                       ),
@@ -552,9 +551,44 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _buildDropdownField(
                         label: 'Kerani Panen',
                         value: _selectedKerani,
-                        items: _master.listKerani,
+                        items: _master.daftarKerani,
                         onChanged: (v) =>
                             setState(() => _selectedKerani = v ?? ''),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: _pokokSampel.toString(),
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: 'Pokok Sampel',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onChanged: (v) =>
+                            _pokokSampel = int.tryParse(v) ?? _pokokSampel,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: _bjr.toString(),
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'BJR (Kg)',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onChanged: (v) => _bjr =
+                            double.tryParse(v.replaceAll(',', '.')) ?? _bjr,
                       ),
                     ),
                   ],
@@ -790,7 +824,7 @@ class _HomeScreenState extends State<HomeScreen> {
     double grandTotalLosses = 0;
     for (final it in _daftarTemuan) {
       grandTotalDenda += it.hitungTotalDenda(_daftarKriteria);
-      grandTotalLosses += _hitungLossesItem(it.temuan);
+      grandTotalLosses += it.estimasiLossesKg;
     }
 
     return ListView(
@@ -862,6 +896,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+        const SizedBox(width: 8),
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: _kirimLaporanWhatsapp,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF128C7E),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.share),
+                label: const Text('Kirim WhatsApp',
+                    style: TextStyle(fontSize: 12)),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -903,9 +953,6 @@ class _HomeScreenState extends State<HomeScreen> {
               style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
-        style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
                   color: Color(0xFF0E4D1B)),
             ),
             if (_daftarTemuan.isNotEmpty)
@@ -918,20 +965,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
-        if (_daftarTemuan.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 28),
-            child: Center(
-              child: Text(
-                'Belum ada data inspeksi tersimpan.',
-                style: TextStyle(color: Colors.black54),
-              ),
-            ),
-          )
-        else
+        if (_daftarTemuan.isNotEmpty)
           ..._daftarTemuan.map((item) {
             final denda = item.hitungTotalDenda(_daftarKriteria);
-            final losses = _hitungLossesItem(item.temuan);
+            final losses = item.estimasiLossesKg;
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
@@ -953,7 +990,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             );
-          }),
+          })
+        else
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 28),
+            child: Center(
+              child: Text(
+                'Belum ada data inspeksi tersimpan.',
+                style: TextStyle(color: Colors.black54),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -973,4 +1020,4 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
-        }
+}
