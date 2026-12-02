@@ -896,22 +896,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        const SizedBox(width: 8),
-            Expanded(
-              child: ElevatedButton.icon(
-                onPressed: _kirimLaporanWhatsapp,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF128C7E),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: const Icon(Icons.share),
-                label: const Text('Kirim WhatsApp',
-                    style: TextStyle(fontSize: 12)),
-              ),
-            ),
-          ],
-        ),
         const SizedBox(height: 8),
         Row(
           children: [
