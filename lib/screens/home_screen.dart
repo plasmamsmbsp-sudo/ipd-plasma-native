@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -6,9 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/ipd_models.dart';
 import '../services/excel_service.dart';
-import '../services/sheets_service.dart';
 import '../services/storage_service.dart';
-import 'master_data_screen.dart';
 import 'pdf_map_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -787,8 +786,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
-
-  Widget _buildDropdownField({
+    Widget _buildDropdownField({
     required String label,
     required String value,
     required List<String> items,
@@ -1002,6 +1000,244 @@ class _HomeScreenState extends State<HomeScreen> {
                 fontWeight: FontWeight.bold,
                 fontSize: 14)),
       ],
+    );
+  }
+}
+
+class SheetsService {
+  static Future<bool> syncToSheets({
+    required MasterDatabase master,
+    required List<InspeksiItem> items,
+  }) async {
+    final urlStr = master.sheetUrl.trim();
+    if (urlStr.isEmpty || !urlStr.startsWith('http')) return false;
+
+    try {
+      final payload = {
+        'pt': master.namaPt,
+        'afdeling': master.afdeling,
+        'asisten': master.asisten,
+        'items': items.map((e) => e.toJson()).toList(),
+      };
+
+      final client = HttpClient();
+      final req = await client.postUrl(Uri.parse(urlStr));
+      req.headers.set('Content-Type', 'application/json; charset=utf-8');
+      req.write(jsonEncode(payload));
+      final res = await req.close();
+      await res.drain();
+      client.close();
+      return res.statusCode >= 200 && res.statusCode < 400;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+class MasterDataScreen extends StatefulWidget {
+  final MasterDatabase master;
+  final Future<void> Function(MasterDatabase updatedMaster) onSaved;
+
+  const MasterDataScreen({
+    super.key,
+    required this.master,
+    required this.onSaved,
+  });
+
+  @override
+  State<MasterDataScreen> createState() => _MasterDataScreenState();
+}
+
+class _MasterDataScreenState extends State<MasterDataScreen> {
+  late TextEditingController _ptCtrl;
+  late TextEditingController _afdCtrl;
+  late TextEditingController _asistenCtrl;
+  late TextEditingController _urlCtrl;
+  late TextEditingController _blokCtrl;
+  late TextEditingController _pemanenCtrl;
+  late TextEditingController _mandorCtrl;
+  late TextEditingController _keraniCtrl;
+  final TextEditingController _importCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final m = widget.master;
+    _ptCtrl = TextEditingController(text: m.namaPt);
+    _afdCtrl = TextEditingController(text: m.afdeling);
+    _asistenCtrl = TextEditingController(text: m.asisten);
+    _urlCtrl = TextEditingController(text: m.sheetUrl);
+    _blokCtrl = TextEditingController(text: m.daftarBlok.join(', '));
+    _pemanenCtrl = TextEditingController(text: m.daftarPemanen.join(', '));
+    _mandorCtrl = TextEditingController(text: m.daftarMandor.join(', '));
+    _keraniCtrl = TextEditingController(text: m.daftarKerani.join(', '));
+  }
+
+  @override
+  void dispose() {
+    _ptCtrl.dispose();
+    _afdCtrl.dispose();
+    _asistenCtrl.dispose();
+    _urlCtrl.dispose();
+    _blokCtrl.dispose();
+    _pemanenCtrl.dispose();
+    _mandorCtrl.dispose();
+    _keraniCtrl.dispose();
+    _importCtrl.dispose();
+    super.dispose();
+  }
+
+  List<String> _splitList(String raw, String fallback) {
+    final list = raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return list.isNotEmpty ? list : [fallback];
+  }
+
+  MasterDatabase _buildUpdatedMaster() {
+    final pt = _ptCtrl.text.trim().isNotEmpty
+        ? _ptCtrl.text.trim()
+        : widget.master.namaPt;
+    final afd = _afdCtrl.text.trim().isNotEmpty
+        ? _afdCtrl.text.trim()
+        : widget.master.afdeling;
+    return MasterDatabase(
+      namaPt: pt,
+      afdeling: afd,
+      asisten: _asistenCtrl.text.trim(),
+      sheetUrl: _urlCtrl.text.trim(),
+      daftarPt: [pt],
+      daftarAfdeling: [afd],
+      daftarBlok: _splitList(_blokCtrl.text, 'A01'),
+      daftarPemanen: _splitList(_pemanenCtrl.text, 'Pemanen 1'),
+      daftarMandor: _splitList(_mandorCtrl.text, 'Mas Budi'),
+      daftarKerani: _splitList(_keraniCtrl.text, 'Ebhy'),
+      daftarKriteria: widget.master.daftarKriteria,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0E4D1B),
+        foregroundColor: Colors.white,
+        title: const Text('Master Data & Web App',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          TextField(
+            controller: _ptCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Nama PT / Estate', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _afdCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Afdeling', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _asistenCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Nama Asisten', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _urlCtrl,
+            decoration: const InputDecoration(
+                labelText: 'URL Web App Google Sheets (/exec)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _blokCtrl,
+            maxLines: 2,
+            decoration: const InputDecoration(
+                labelText: 'Daftar Blok (pisahkan dengan koma)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _pemanenCtrl,
+            maxLines: 3,
+            decoration: const InputDecoration(
+                labelText: 'Daftar Nama Pemanen (pisahkan dengan koma)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _mandorCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Daftar Mandor (pisahkan dengan koma)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _keraniCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Daftar Kerani (pisahkan dengan koma)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: () async {
+              final updated = _buildUpdatedMaster();
+              await widget.onSaved(updated);
+              if (mounted) Navigator.pop(context);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0E4D1B),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            icon: const Icon(Icons.save),
+            label: const Text('SIMPAN MASTER PILIHAN',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () {
+              final code = 'MASTER_IPD:${_buildUpdatedMaster().exportString()}';
+              Share.share(code);
+            },
+            icon: const Icon(Icons.share),
+            label: const Text('Bagikan Master Database ke WhatsApp'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _importCtrl,
+            decoration: const InputDecoration(
+                labelText: 'Tempel Kode MASTER_IPD:... untuk Impor',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: () async {
+              try {
+                final imported = MasterDatabase.importString(_importCtrl.text);
+                await widget.onSaved(imported);
+                if (mounted) Navigator.pop(context);
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('Kode MASTER_IPD tidak valid!'),
+                        backgroundColor: Colors.red),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.download),
+            label: const Text('IMPOR MASTER DARI TEKS'),
+          ),
+        ],
+      ),
     );
   }
 }
