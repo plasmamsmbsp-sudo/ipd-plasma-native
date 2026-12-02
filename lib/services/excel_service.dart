@@ -205,7 +205,8 @@ class ExcelService {
           sheet.cell(CellIndex.indexByString('$c2$r')).cellStyle = dataRight;
         }
 
-        final losses = it.hitungLossesKg();
+        final losses = ((daftarQty[1] + daftarQty[2]) * 15.0) + (daftarQty[8] * 0.015);
+        
         grandTotalRp += rowTotalRp;
         grandTotalLosses += losses;
 
