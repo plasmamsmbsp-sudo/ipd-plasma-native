@@ -19,7 +19,7 @@ class ExcelService {
     String? mapScreenshotPath,
   }) async {
     final excel = Excel.createExcel();
-    const sheetName = 'DENDA PANEN';
+    const sheetName = 'DENDA_PANEN';
     excel.rename('Sheet1', sheetName);
     final sheet = excel[sheetName];
 
@@ -32,19 +32,12 @@ class ExcelService {
 
     final boldTitle = CellStyle(
       bold: true,
-      fontSize: 15,
-      horizontalAlign: HorizontalAlign.Center,
-      verticalAlign: VerticalAlign.Center,
+      fontSize: 13,
+      horizontalAlign: HorizontalAlign.Left,
     );
-    final subTitleStyle = CellStyle(
-      fontSize: 10,
-      horizontalAlign: HorizontalAlign.Center,
-      verticalAlign: VerticalAlign.Center,
-    );
-    final metaLabelStyle = CellStyle(
+    final metaStyle = CellStyle(
       bold: true,
       fontSize: 10,
-      verticalAlign: VerticalAlign.Center,
     );
     final headerStyle = CellStyle(
       bold: true,
@@ -61,149 +54,124 @@ class ExcelService {
       bold: true,
       fontSize: 9,
       horizontalAlign: HorizontalAlign.Right,
-      verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Thin),
       bottomBorder: Border(borderStyle: BorderStyle.Medium),
       leftBorder: Border(borderStyle: BorderStyle.Thin),
       rightBorder: Border(borderStyle: BorderStyle.Thin),
     );
 
-    // Baris 1-3: Header Identitas Form DENDA PANEN
+    // Identitas Form DENDA PANEN (tanpa merge cell agar XML 100% valid di WPS/Excel HP)
     sheet.cell(CellIndex.indexByString('A1')).value =
-        TextCellValue('PT KENCANA AGRI');
-    sheet.cell(CellIndex.indexByString('A1')).cellStyle = metaLabelStyle;
+        TextCellValue('PT KENCANA AGRI - DENDA PANEN');
+    sheet.cell(CellIndex.indexByString('A1')).cellStyle = boldTitle;
 
-    sheet.cell(CellIndex.indexByString('B1')).value = TextCellValue('Afdeling :');
-    sheet.cell(CellIndex.indexByString('B1')).cellStyle = metaLabelStyle;
-    sheet.cell(CellIndex.indexByString('D1')).value = TextCellValue(afdeling);
+    sheet.cell(CellIndex.indexByString('A2')).value = TextCellValue('Afdeling :');
+    sheet.cell(CellIndex.indexByString('A2')).cellStyle = metaStyle;
+    sheet.cell(CellIndex.indexByString('B2')).value = TextCellValue(afdeling);
 
-    sheet.cell(CellIndex.indexByString('B2')).value = TextCellValue('Tanggal :');
-    sheet.cell(CellIndex.indexByString('B2')).cellStyle = metaLabelStyle;
-    sheet.cell(CellIndex.indexByString('D2')).value = TextCellValue(tanggal);
+    sheet.cell(CellIndex.indexByString('A3')).value = TextCellValue('Tanggal :');
+    sheet.cell(CellIndex.indexByString('A3')).cellStyle = metaStyle;
+    sheet.cell(CellIndex.indexByString('B3')).value = TextCellValue(tanggal);
 
-    sheet.merge(CellIndex.indexByString('G1'), CellIndex.indexByString('V2'));
-    final judulCell = sheet.cell(CellIndex.indexByString('G1'));
-    judulCell.value = TextCellValue('DENDA PANEN');
-    judulCell.cellStyle = boldTitle;
+    sheet.cell(CellIndex.indexByString('D2')).value =
+        TextCellValue('Mandor / Kerani Panen : $mandor / $kerani');
+    sheet.cell(CellIndex.indexByString('D2')).cellStyle = metaStyle;
 
-    sheet.merge(CellIndex.indexByString('G3'), CellIndex.indexByString('V3'));
-    final mandorCell = sheet.cell(CellIndex.indexByString('G3'));
-    mandorCell.value =
-        TextCellValue('Mandor/Kerani Panen : $mandor / $kerani');
-    mandorCell.cellStyle = subTitleStyle;
-
-    sheet.cell(CellIndex.indexByString('X1')).value =
-        TextCellValue('Standard Administrasi');
-
-    // Baris 5-8: Header Tabel Multi-Baris persis seperti Form DENDA PANEN
-    sheet.merge(CellIndex.indexByString('A5'), CellIndex.indexByString('A7'));
-    sheet.cell(CellIndex.indexByString('A5')).value = TextCellValue('No.\nUrut');
-
-    sheet.merge(CellIndex.indexByString('B5'), CellIndex.indexByString('B7'));
-    sheet.cell(CellIndex.indexByString('B5')).value = TextCellValue('Nama');
-
-    sheet.merge(CellIndex.indexByString('C5'), CellIndex.indexByString('C7'));
-    sheet.cell(CellIndex.indexByString('C5')).value =
-        TextCellValue('Hasil\nBruto\n(Jjg)');
-
-    sheet.merge(CellIndex.indexByString('D5'), CellIndex.indexByString('W5'));
-    sheet.cell(CellIndex.indexByString('D5')).value = TextCellValue('DENDA');
-
-    sheet.merge(CellIndex.indexByString('X5'), CellIndex.indexByString('X7'));
-    sheet.cell(CellIndex.indexByString('X5')).value =
-        TextCellValue('Jumlah\n(Rp)');
+    // Baris 5-7: Header Tabel DENDA PANEN
+    sheet.cell(CellIndex.indexByString('A5')).value = TextCellValue('No');
+    sheet.cell(CellIndex.indexByString('B5')).value = TextCellValue('Nama Pemanen');
+    sheet.cell(CellIndex.indexByString('C5')).value = TextCellValue('Blok');
+    sheet.cell(CellIndex.indexByString('D5')).value = TextCellValue('Bruto (Jjg)');
 
     final kolomDenda = [
-      {'kode': 'BM', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'D', 'c2': 'E'},
-      {'kode': 'BTP', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'F', 'c2': 'G'},
-      {'kode': 'BTC', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'H', 'c2': 'I'},
-      {'kode': 'BPM', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'J', 'c2': 'K'},
-      {'kode': 'TP', 'sat': 'Jjg', 'tarif': 500, 'c1': 'L', 'c2': 'M'},
-      {'kode': 'SP', 'sat': 'pkk', 'tarif': 2000, 'c1': 'N', 'c2': 'O'},
-      {'kode': 'OP', 'sat': 'pkk', 'tarif': 5000, 'c1': 'P', 'c2': 'Q'},
-      {'kode': 'PS', 'sat': 'Pkk', 'tarif': 5000, 'c1': 'R', 'c2': 'S'},
-      {'kode': 'BRDT', 'sat': 'Butir', 'tarif': 200, 'c1': 'T', 'c2': 'U'},
-      {'kode': 'ALT', 'sat': 'TPH', 'tarif': 1000, 'c1': 'V', 'c2': 'W'},
+      {'kode': 'BM', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'E', 'c2': 'F'},
+      {'kode': 'BTP', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'G', 'c2': 'H'},
+      {'kode': 'BTC', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'I', 'c2': 'J'},
+      {'kode': 'BPM', 'sat': 'Jjg', 'tarif': 10000, 'c1': 'K', 'c2': 'L'},
+      {'kode': 'TP', 'sat': 'Jjg', 'tarif': 500, 'c1': 'M', 'c2': 'N'},
+      {'kode': 'SP', 'sat': 'pkk', 'tarif': 2000, 'c1': 'O', 'c2': 'P'},
+      {'kode': 'OP', 'sat': 'pkk', 'tarif': 5000, 'c1': 'Q', 'c2': 'R'},
+      {'kode': 'PS', 'sat': 'pkk', 'tarif': 5000, 'c1': 'S', 'c2': 'T'},
+      {'kode': 'BRDT', 'sat': 'Butir', 'tarif': 200, 'c1': 'U', 'c2': 'V'},
+      {'kode': 'ALT', 'sat': 'TPH', 'tarif': 1000, 'c1': 'W', 'c2': 'X'},
     ];
 
     for (final kd in kolomDenda) {
       final c1 = kd['c1'].toString();
       final c2 = kd['c2'].toString();
-      sheet.merge(
-        CellIndex.indexByString('${c1}6'),
-        CellIndex.indexByString('${c2}6'),
-      );
+      final kode = kd['kode'].toString();
+      sheet.cell(CellIndex.indexByString('${c1}5')).value = TextCellValue(kode);
+      sheet.cell(CellIndex.indexByString('${c2}5')).value =
+          TextCellValue('Denda $kode');
       sheet.cell(CellIndex.indexByString('${c1}6')).value =
-          TextCellValue(kd['kode'].toString());
-      sheet.cell(CellIndex.indexByString('${c1}7')).value =
           TextCellValue(kd['sat'].toString());
-      sheet.cell(CellIndex.indexByString('${c2}7')).value =
+      sheet.cell(CellIndex.indexByString('${c2}6')).value =
           TextCellValue('Rp');
-      sheet.cell(CellIndex.indexByString('${c2}8')).value =
+      sheet.cell(CellIndex.indexByString('${c2}7')).value =
           IntCellValue(kd['tarif'] as int);
     }
 
+    sheet.cell(CellIndex.indexByString('Y5')).value =
+        TextCellValue('Jumlah (Rp)');
+    sheet.cell(CellIndex.indexByString('Z5')).value =
+        TextCellValue('Losses (Kg)');
+
     const allCols = [
-      'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
-      'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X'
+      'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+      'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'
     ];
-    for (int r = 5; r <= 7; r++) {
+    for (int r = 5; r <= 6; r++) {
       for (final col in allCols) {
         sheet.cell(CellIndex.indexByString('$col$r')).cellStyle = headerStyle;
       }
     }
     for (final col in allCols) {
-      sheet.cell(CellIndex.indexByString('${col}8')).cellStyle = tarifStyle;
+      sheet.cell(CellIndex.indexByString('${col}7')).cellStyle = tarifStyle;
     }
-       final dataCenterStyle = CellStyle(
+
+    final dataCenter = CellStyle(
       fontSize: 9,
       horizontalAlign: HorizontalAlign.Center,
-      verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Thin),
       bottomBorder: Border(borderStyle: BorderStyle.Thin),
       leftBorder: Border(borderStyle: BorderStyle.Thin),
       rightBorder: Border(borderStyle: BorderStyle.Thin),
     );
-    final dataLeftStyle = CellStyle(
+    final dataLeft = CellStyle(
       fontSize: 9,
       horizontalAlign: HorizontalAlign.Left,
-      verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Thin),
       bottomBorder: Border(borderStyle: BorderStyle.Thin),
       leftBorder: Border(borderStyle: BorderStyle.Thin),
       rightBorder: Border(borderStyle: BorderStyle.Thin),
     );
-    final dataRightStyle = CellStyle(
+    final dataRight = CellStyle(
       fontSize: 9,
       horizontalAlign: HorizontalAlign.Right,
-      verticalAlign: VerticalAlign.Center,
-      topBorder: Border(borderStyle: BorderStyle.Thin),
-      bottomBorder: Border(borderStyle: BorderStyle.Thin),
-      leftBorder: Border(borderStyle: BorderStyle.Thin),
-      rightBorder: Border(borderStyle: BorderStyle.Thin),
-    );
-    final dataRightBoldStyle = CellStyle(
-      bold: true,
-      fontSize: 9,
-      horizontalAlign: HorizontalAlign.Right,
-      verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Thin),
       bottomBorder: Border(borderStyle: BorderStyle.Thin),
       leftBorder: Border(borderStyle: BorderStyle.Thin),
       rightBorder: Border(borderStyle: BorderStyle.Thin),
     );
 
-    final int totalBarisForm = items.length > 25 ? items.length : 25;
-    for (int i = 0; i < totalBarisForm; i++) {
-      final int r = 9 + i;
+    final int totalBaris = items.length > 25 ? items.length : 25;
+    final List<int> totalQtyKolom = List.filled(kolomDenda.length, 0);
+    final List<int> totalRpKolom = List.filled(kolomDenda.length, 0);
+    int grandTotalRp = 0;
+    double grandTotalLosses = 0;
+
+    for (int i = 0; i < totalBaris; i++) {
+      final int r = 8 + i;
       sheet.cell(CellIndex.indexByString('A$r')).value = IntCellValue(i + 1);
-      sheet.cell(CellIndex.indexByString('A$r')).cellStyle = dataCenterStyle;
+      sheet.cell(CellIndex.indexByString('A$r')).cellStyle = dataCenter;
 
       if (i < items.length) {
         final it = items[i];
         sheet.cell(CellIndex.indexByString('B$r')).value =
             TextCellValue(it.pemanen);
-        sheet.cell(CellIndex.indexByString('C$r')).value = IntCellValue(0);
+        sheet.cell(CellIndex.indexByString('C$r')).value =
+            TextCellValue(it.blok);
+        sheet.cell(CellIndex.indexByString('D$r')).value = IntCellValue(0);
 
         final daftarQty = [
           _qtyByKode(it, ['buah_mentah', 'bm']),
@@ -218,97 +186,97 @@ class ExcelService {
           _qtyByKode(it, ['alas_tph', 'alt']),
         ];
 
+        int rowTotalRp = 0;
         for (int k = 0; k < kolomDenda.length; k++) {
           final c1 = kolomDenda[k]['c1'].toString();
           final c2 = kolomDenda[k]['c2'].toString();
+          final tarif = kolomDenda[k]['tarif'] as int;
           final qty = daftarQty[k];
-          if (qty > 0) {
-            sheet.cell(CellIndex.indexByString('$c1$r')).value =
-                IntCellValue(qty);
-          }
-          sheet.cell(CellIndex.indexByString('$c2$r')).value =
-              FormulaCellValue('=$c1$r*\$${c2}\$8');
+          final rp = qty * tarif;
+
+          totalQtyKolom[k] += qty;
+          totalRpKolom[k] += rp;
+          rowTotalRp += rp;
+
+          sheet.cell(CellIndex.indexByString('$c1$r')).value =
+              IntCellValue(qty);
+          sheet.cell(CellIndex.indexByString('$c2$r')).value = IntCellValue(rp);
+          sheet.cell(CellIndex.indexByString('$c1$r')).cellStyle = dataCenter;
+          sheet.cell(CellIndex.indexByString('$c2$r')).cellStyle = dataRight;
         }
+
+        final losses = it.hitungLossesKg();
+        grandTotalRp += rowTotalRp;
+        grandTotalLosses += losses;
+
+        sheet.cell(CellIndex.indexByString('Y$r')).value =
+            IntCellValue(rowTotalRp);
+        sheet.cell(CellIndex.indexByString('Z$r')).value =
+            DoubleCellValue(double.parse(losses.toStringAsFixed(2)));
       } else {
         sheet.cell(CellIndex.indexByString('B$r')).value = TextCellValue('');
+        sheet.cell(CellIndex.indexByString('C$r')).value = TextCellValue('');
+        sheet.cell(CellIndex.indexByString('D$r')).value = IntCellValue(0);
         for (final kd in kolomDenda) {
+          final c1 = kd['c1'].toString();
           final c2 = kd['c2'].toString();
+          sheet.cell(CellIndex.indexByString('$c1$r')).value = IntCellValue(0);
           sheet.cell(CellIndex.indexByString('$c2$r')).value = IntCellValue(0);
+          sheet.cell(CellIndex.indexByString('$c1$r')).cellStyle = dataCenter;
+          sheet.cell(CellIndex.indexByString('$c2$r')).cellStyle = dataRight;
         }
+        sheet.cell(CellIndex.indexByString('Y$r')).value = IntCellValue(0);
+        sheet.cell(CellIndex.indexByString('Z$r')).value = DoubleCellValue(0);
       }
 
-      sheet.cell(CellIndex.indexByString('B$r')).cellStyle = dataLeftStyle;
-      sheet.cell(CellIndex.indexByString('C$r')).cellStyle = dataRightStyle;
-
-      for (final kd in kolomDenda) {
-        final c1 = kd['c1'].toString();
-        final c2 = kd['c2'].toString();
-        sheet.cell(CellIndex.indexByString('$c1$r')).cellStyle =
-            dataCenterStyle;
-        sheet.cell(CellIndex.indexByString('$c2$r')).cellStyle = dataRightStyle;
-      }
-
-      sheet.cell(CellIndex.indexByString('X$r')).value = FormulaCellValue(
-        '=E$r+G$r+I$r+K$r+M$r+O$r+Q$r+S$r+U$r+W$r',
-      );
-      sheet.cell(CellIndex.indexByString('X$r')).cellStyle =
-          dataRightBoldStyle;
+      sheet.cell(CellIndex.indexByString('B$r')).cellStyle = dataLeft;
+      sheet.cell(CellIndex.indexByString('C$r')).cellStyle = dataCenter;
+      sheet.cell(CellIndex.indexByString('D$r')).cellStyle = dataRight;
+      sheet.cell(CellIndex.indexByString('Y$r')).cellStyle = dataRight;
+      sheet.cell(CellIndex.indexByString('Z$r')).cellStyle = dataRight;
     }
 
-    final int rowJumlah = 9 + totalBarisForm;
-    final int rowAkhirData = rowJumlah - 1;
-    final jumlahYellowStyle = CellStyle(
-      bold: true,
-      fontSize: 9,
-      backgroundColorHex: ExcelColor.fromHexString('#FFF59D'),
-      horizontalAlign: HorizontalAlign.Center,
-      verticalAlign: VerticalAlign.Center,
-      topBorder: Border(borderStyle: BorderStyle.Medium),
-      bottomBorder: Border(borderStyle: BorderStyle.Medium),
-      leftBorder: Border(borderStyle: BorderStyle.Thin),
-      rightBorder: Border(borderStyle: BorderStyle.Thin),
-    );
-    final jumlahRightStyle = CellStyle(
+    // Baris JUMLAH
+    final int rJml = 8 + totalBaris;
+    final jmlStyle = CellStyle(
       bold: true,
       fontSize: 9,
       backgroundColorHex: ExcelColor.fromHexString('#FFF59D'),
       horizontalAlign: HorizontalAlign.Right,
-      verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Medium),
       bottomBorder: Border(borderStyle: BorderStyle.Medium),
       leftBorder: Border(borderStyle: BorderStyle.Thin),
       rightBorder: Border(borderStyle: BorderStyle.Thin),
     );
 
-    sheet.merge(
-      CellIndex.indexByString('A$rowJumlah'),
-      CellIndex.indexByString('B$rowJumlah'),
-    );
-    sheet.cell(CellIndex.indexByString('A$rowJumlah')).value =
+    sheet.cell(CellIndex.indexByString('A$rJml')).value = TextCellValue('');
+    sheet.cell(CellIndex.indexByString('B$rJml')).value =
         TextCellValue('JUMLAH');
-    sheet.cell(CellIndex.indexByString('A$rowJumlah')).cellStyle =
-        jumlahYellowStyle;
-    sheet.cell(CellIndex.indexByString('B$rowJumlah')).cellStyle =
-        jumlahYellowStyle;
+    sheet.cell(CellIndex.indexByString('C$rJml')).value = TextCellValue('');
+    sheet.cell(CellIndex.indexByString('D$rJml')).value = IntCellValue(0);
 
-    for (final col in [
-      'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
-      'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X'
-    ]) {
-      sheet.cell(CellIndex.indexByString('$col$rowJumlah')).value =
-          FormulaCellValue('=SUM(${col}9:$col$rowAkhirData)');
-      sheet.cell(CellIndex.indexByString('$col$rowJumlah')).cellStyle =
-          jumlahRightStyle;
+    for (final col in allCols) {
+      sheet.cell(CellIndex.indexByString('$col$rJml')).cellStyle = jmlStyle;
     }
 
-    final int rKet = rowJumlah + 2;
-    sheet.cell(CellIndex.indexByString('A$rKet')).value = TextCellValue(
-      'Rata - rata hasil panen per orang = ____ Jjg = ____ Kg',
-    );
-    sheet.cell(CellIndex.indexByString('A${rKet + 1}')).value =
-        TextCellValue('Keterangan :');
+    for (int k = 0; k < kolomDenda.length; k++) {
+      final c1 = kolomDenda[k]['c1'].toString();
+      final c2 = kolomDenda[k]['c2'].toString();
+      sheet.cell(CellIndex.indexByString('$c1$rJml')).value =
+          IntCellValue(totalQtyKolom[k]);
+      sheet.cell(CellIndex.indexByString('$c2$rJml')).value =
+          IntCellValue(totalRpKolom[k]);
+    }
+    sheet.cell(CellIndex.indexByString('Y$rJml')).value =
+        IntCellValue(grandTotalRp);
+    sheet.cell(CellIndex.indexByString('Z$rJml')).value =
+        DoubleCellValue(double.parse(grandTotalLosses.toStringAsFixed(2)));
 
-    final daftarKet = [
+    // Keterangan & Tanda Tangan
+    final int rKet = rJml + 2;
+    sheet.cell(CellIndex.indexByString('B$rKet')).value =
+        TextCellValue('Keterangan :');
+    final ketList = [
       ['BM', 'Memotong Buah Mentah'],
       ['BTP', 'Buah Tinggal di Pokok'],
       ['BTC', 'Buah Tinggal di Gawangan / Piringan'],
@@ -320,131 +288,71 @@ class ExcelService {
       ['BRDT', 'Brondol Tinggal (Ancak & TPH)'],
       ['ALT', 'Alas TPH'],
     ];
-
-    for (int j = 0; j < daftarKet.length; j++) {
-      final rr = rKet + 2 + j;
-      sheet.cell(CellIndex.indexByString('A$rr')).value =
-          TextCellValue(daftarKet[j][0]);
-      sheet.cell(CellIndex.indexByString('B$rr')).value =
-          TextCellValue(daftarKet[j][1]);
+    for (int j = 0; j < ketList.length; j++) {
+      sheet.cell(CellIndex.indexByString('B${rKet + 1 + j}')).value =
+          TextCellValue('${ketList[j][0]} : ${ketList[j][1]}');
     }
 
-    final sigHeaderStyle = CellStyle(
-      bold: true,
-      fontSize: 9,
-      horizontalAlign: HorizontalAlign.Center,
-      verticalAlign: VerticalAlign.Center,
-      topBorder: Border(borderStyle: BorderStyle.Thin),
-      bottomBorder: Border(borderStyle: BorderStyle.Thin),
-      leftBorder: Border(borderStyle: BorderStyle.Thin),
-      rightBorder: Border(borderStyle: BorderStyle.Thin),
-    );
-    final sigBoxStyle = CellStyle(
-      topBorder: Border(borderStyle: BorderStyle.Thin),
-      bottomBorder: Border(borderStyle: BorderStyle.Thin),
-      leftBorder: Border(borderStyle: BorderStyle.Thin),
-      rightBorder: Border(borderStyle: BorderStyle.Thin),
-    );
+    sheet.cell(CellIndex.indexByString('P${rKet + 1}')).value =
+        TextCellValue('Disetujui Oleh (Asisten Afdeling)');
+    sheet.cell(CellIndex.indexByString('T${rKet + 1}')).value =
+        TextCellValue('Diperiksa Oleh (Mandor 1)');
+    sheet.cell(CellIndex.indexByString('X${rKet + 1}')).value =
+        TextCellValue('Dibuat Oleh (Mandor Panen)');
 
-    final int rSigStart = rKet + 2;
-    final int rSigEnd = rSigStart + 4;
-    final int rSigRole = rSigEnd + 1;
-
-    final blokTtd = [
-      {'c1': 'P', 'c2': 'R', 'judul': 'Disetujui Oleh', 'jabatan': 'Asisten Afdeling'},
-      {'c1': 'S', 'c2': 'U', 'judul': 'Diperiksa Oleh', 'jabatan': 'Mandor 1'},
-      {'c1': 'V', 'c2': 'X', 'judul': 'Dibuat Oleh', 'jabatan': 'Mandor Panen'},
-    ];
-
-    for (final b in blokTtd) {
-      final c1 = b['c1'].toString();
-      final c2 = b['c2'].toString();
-      sheet.merge(
-        CellIndex.indexByString('$c1$rSigStart'),
-        CellIndex.indexByString('$c2$rSigStart'),
-      );
-      sheet.cell(CellIndex.indexByString('$c1$rSigStart')).value =
-          TextCellValue(b['judul'].toString());
-      sheet.cell(CellIndex.indexByString('$c1$rSigStart')).cellStyle =
-          sigHeaderStyle;
-      sheet.cell(CellIndex.indexByString('$c2$rSigStart')).cellStyle =
-          sigHeaderStyle;
-
-      sheet.merge(
-        CellIndex.indexByString('$c1${rSigStart + 1}'),
-        CellIndex.indexByString('$c2$rSigEnd'),
-      );
-      for (int rr = rSigStart + 1; rr <= rSigEnd; rr++) {
-        sheet.cell(CellIndex.indexByString('$c1$rr')).cellStyle = sigBoxStyle;
-        sheet.cell(CellIndex.indexByString('$c2$rr')).cellStyle = sigBoxStyle;
-      }
-
-      sheet.merge(
-        CellIndex.indexByString('$c1$rSigRole'),
-        CellIndex.indexByString('$c2$rSigRole'),
-      );
-      sheet.cell(CellIndex.indexByString('$c1$rSigRole')).value =
-          TextCellValue(b['jabatan'].toString());
-      sheet.cell(CellIndex.indexByString('$c1$rSigRole')).cellStyle =
-          sigHeaderStyle;
-      sheet.cell(CellIndex.indexByString('$c2$rSigRole')).cellStyle =
-          sigHeaderStyle;
-    }
-
-    sheet.setColumnWidth(0, 6);
-    sheet.setColumnWidth(1, 20);
-    sheet.setColumnWidth(2, 9);
-    for (int colIdx = 3; colIdx <= 22; colIdx++) {
-      sheet.setColumnWidth(colIdx, colIdx.isOdd ? 6.5 : 9.5);
-    }
-    sheet.setColumnWidth(23, 12);
-
-    // Sheet 2: Log Dokumentasi Foto Temuan
-    final fotoSheet = excel['Foto Temuan'];
+    // Sheet 2: Foto Temuan
+    final fotoSheet = excel['Foto_Temuan'];
     fotoSheet.cell(CellIndex.indexByString('A1')).value = TextCellValue('No');
     fotoSheet.cell(CellIndex.indexByString('B1')).value =
-        TextCellValue('Pemanen & Blok');
+        TextCellValue('Tanggal');
     fotoSheet.cell(CellIndex.indexByString('C1')).value =
+        TextCellValue('Pemanen');
+    fotoSheet.cell(CellIndex.indexByString('D1')).value = TextCellValue('Blok');
+    fotoSheet.cell(CellIndex.indexByString('E1')).value =
         TextCellValue('Koordinat GPS');
-    fotoSheet.cell(CellIndex.indexByString('D1')).value =
-        TextCellValue('Lampiran Foto');
+    fotoSheet.cell(CellIndex.indexByString('F1')).value =
+        TextCellValue('Nama File Foto');
 
     final List<XFile> filesToShare = [];
-    int fotoRow = 2;
-    int fotoNo = 1;
+    int fRow = 2;
+    int fNo = 1;
     for (final it in items) {
       for (final path in it.fotoPaths) {
         final f = File(path);
         if (await f.exists()) {
-          fotoSheet.cell(CellIndex.indexByString('A$fotoRow')).value =
-              IntCellValue(fotoNo++);
-          fotoSheet.cell(CellIndex.indexByString('B$fotoRow')).value =
-              TextCellValue('${it.pemanen} (Blok ${it.blok})');
-          fotoSheet.cell(CellIndex.indexByString('C$fotoRow')).value =
+          fotoSheet.cell(CellIndex.indexByString('A$fRow')).value =
+              IntCellValue(fNo++);
+          fotoSheet.cell(CellIndex.indexByString('B$fRow')).value =
+              TextCellValue(it.tanggal);
+          fotoSheet.cell(CellIndex.indexByString('C$fRow')).value =
+              TextCellValue(it.pemanen);
+          fotoSheet.cell(CellIndex.indexByString('D$fRow')).value =
+              TextCellValue(it.blok);
+          fotoSheet.cell(CellIndex.indexByString('E$fRow')).value =
               TextCellValue(
                   '${(it.lat ?? 0).toStringAsFixed(6)}, ${(it.lng ?? 0).toStringAsFixed(6)}');
-          fotoSheet.cell(CellIndex.indexByString('D$fotoRow')).value =
+          fotoSheet.cell(CellIndex.indexByString('F$fRow')).value =
               TextCellValue(f.uri.pathSegments.last);
-          filesToShare.add(XFile(f.path));
-          fotoRow++;
+          filesToShare.add(XFile(f.path, mimeType: 'image/jpeg'));
+          fRow++;
         }
       }
     }
 
-    // Sheet 3: Log Screenshot Peta Plotting
-    final mapSheet = excel['Screenshot Peta'];
+    // Sheet 3: Peta Plotting
+    final mapSheet = excel['Peta_Plotting'];
     mapSheet.cell(CellIndex.indexByString('A1')).value =
         TextCellValue('PETA PLOTTING TEMUAN IPD - $afdeling ($tanggal)');
     if (mapScreenshotPath != null && mapScreenshotPath.isNotEmpty) {
       final mapFile = File(mapScreenshotPath);
       if (await mapFile.exists()) {
         mapSheet.cell(CellIndex.indexByString('A3')).value =
-            TextCellValue('Lampiran Peta: ${mapFile.uri.pathSegments.last}');
-        filesToShare.add(XFile(mapFile.path));
+            TextCellValue('File Screenshot Peta: ${mapFile.uri.pathSegments.last}');
+        filesToShare.add(XFile(mapFile.path, mimeType: 'image/png'));
       }
     }
 
-    final bytes = excel.encode();
+    final bytes = excel.save();
     if (bytes == null) return;
 
     final dir = await getTemporaryDirectory();
@@ -453,7 +361,15 @@ class ExcelService {
     await file.writeAsBytes(bytes, flush: true);
 
     await Share.shareXFiles(
-      [XFile(file.path), ...filesToShare],
+      [
+        XFile(
+          file.path,
+          name: 'DENDA_PANEN_${safeAfd}_$tanggal.xlsx',
+          mimeType:
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ),
+        ...filesToShare,
+      ],
       text: 'Laporan DENDA PANEN & IPD - $afdeling ($tanggal)',
     );
   }
