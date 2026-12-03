@@ -28,12 +28,12 @@ class _EmbeddedImg {
 }
 
 class ExcelService {
-  // Palet Warna Persis Form Referensi + Aksen Kuning-Hijau Kencana Agri
   static final ExcelColor _headerAbuBiru = ExcelColor.fromHexString('#FFD9E1F2');
   static final ExcelColor _hijauTua = ExcelColor.fromHexString('#FF0E4D1B');
   static final ExcelColor _hijauSedang = ExcelColor.fromHexString('#FF1B6B2B');
-  static final ExcelColor _hijauMuda = ExcelColor.fromHexString('#FFF2F8F3');
+  static final ExcelColor _hijauMuda = ExcelColor.fromHexString('#FFE8F5E9');
   static final ExcelColor _kuningJumlah = ExcelColor.fromHexString('#FFFFF2CC');
+  static final ExcelColor _kuningEmas = ExcelColor.fromHexString('#FFFFD54F');
   static final ExcelColor _putih = ExcelColor.fromHexString('#FFFFFFFF');
   static final ExcelColor _hitam = ExcelColor.fromHexString('#FF000000');
 
@@ -74,9 +74,10 @@ class ExcelService {
   static CellStyle _styleDataCell({
     HorizontalAlign align = HorizontalAlign.Right,
     bool bold = false,
+    ExcelColor? bg,
   }) {
     return CellStyle(
-      backgroundColorHex: _putih,
+      backgroundColorHex: bg ?? _putih,
       fontColorHex: _hitam,
       fontSize: 9,
       bold: bold,
@@ -106,13 +107,33 @@ class ExcelService {
     );
   }
 
-  static CellStyle _styleSubHeaderHijau() {
+  static CellStyle _styleCardHeaderHijau({
+    HorizontalAlign align = HorizontalAlign.Left,
+    int fontSize = 10,
+  }) {
+    return CellStyle(
+      backgroundColorHex: _hijauTua,
+      fontColorHex: _putih,
+      fontSize: fontSize,
+      bold: true,
+      horizontalAlign: align,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: Border(borderStyle: BorderStyle.Medium, borderColorHex: _hijauTua),
+      bottomBorder: Border(borderStyle: BorderStyle.Thin, borderColorHex: _hitam),
+      leftBorder: Border(borderStyle: BorderStyle.Medium, borderColorHex: _hijauTua),
+      rightBorder: Border(borderStyle: BorderStyle.Medium, borderColorHex: _hijauTua),
+    );
+  }
+
+  static CellStyle _styleSubHeaderHijau({
+    HorizontalAlign align = HorizontalAlign.Center,
+  }) {
     return CellStyle(
       backgroundColorHex: _hijauSedang,
-      fontColorHex: _putih,
+      fontColorHex: _kuningEmas,
       fontSize: 9,
       bold: true,
-      horizontalAlign: HorizontalAlign.Center,
+      horizontalAlign: align,
       verticalAlign: VerticalAlign.Center,
       topBorder: Border(borderStyle: BorderStyle.Thin, borderColorHex: _hitam),
       bottomBorder: Border(borderStyle: BorderStyle.Thin, borderColorHex: _hitam),
@@ -121,7 +142,7 @@ class ExcelService {
     );
   }
 
-  // Kompresi foto kualitas sedang (max lebar 560px) agar file Excel ringan & tajam
+  // Kompresi foto kualitas sedang (max lebar 560px)
   static Future<Uint8List> _kompresFotoSedang(Uint8List rawBytes,
       {int targetWidth = 560}) async {
     try {
@@ -133,6 +154,42 @@ class ExcelService {
       final byteData =
           await frame.image.toByteData(format: ui.ImageByteFormat.png);
       frame.image.dispose();
+      if (byteData != null) {
+        return byteData.buffer.asUint8List();
+      }
+    } catch (_) {}
+    return rawBytes;
+  }
+
+  // Potong & ubah screenshot peta menjadi persegi sama sisi (square 1:1)
+  static Future<Uint8List> _buatPersegiSamaSisi(Uint8List rawBytes,
+      {int sizePx = 640}) async {
+    try {
+      final codec = await ui.instantiateImageCodec(rawBytes);
+      final frame = await codec.getNextFrame();
+      final src = frame.image;
+
+      final int minSide = src.width < src.height ? src.width : src.height;
+      final double srcLeft = (src.width - minSide) / 2.0;
+      final double srcTop = (src.height - minSide) / 2.0;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+
+      canvas.drawImageRect(
+        src,
+        ui.Rect.fromLTWH(
+            srcLeft, srcTop, minSide.toDouble(), minSide.toDouble()),
+        ui.Rect.fromLTWH(0, 0, sizePx.toDouble(), sizePx.toDouble()),
+        paint,
+      );
+
+      final picture = recorder.endRecording();
+      final sqImg = await picture.toImage(sizePx, sizePx);
+      final byteData = await sqImg.toByteData(format: ui.ImageByteFormat.png);
+      src.dispose();
+      sqImg.dispose();
       if (byteData != null) {
         return byteData.buffer.asUint8List();
       }
@@ -185,44 +242,11 @@ class ExcelService {
         ? '${items.first.mandor} / ${items.first.kerani}'
         : '-';
 
-    // ==================== HEADER FORM PERSIS FOTO REFERENSI ====================
-    s1.cell(CellIndex.indexByString('B1')).value = TextCellValue('Afdeling :');
-    s1.cell(CellIndex.indexByString('B1')).cellStyle =
-        CellStyle(bold: true, fontSize: 10);
-    s1.cell(CellIndex.indexByString('D1')).value = TextCellValue(afd);
-    s1.cell(CellIndex.indexByString('D1')).cellStyle =
-        CellStyle(bold: true, fontSize: 10);
+    // ==================== SHEET 1: HEADER & LOGO KENCANA KIRI ATAS ====================
+    s1.setRowHeight(0, 24);
+    s1.setRowHeight(1, 24);
 
-    s1.cell(CellIndex.indexByString('B2')).value = TextCellValue('Tanggal :');
-    s1.cell(CellIndex.indexByString('B2')).cellStyle =
-        CellStyle(bold: true, fontSize: 10);
-    s1.cell(CellIndex.indexByString('D2')).value = TextCellValue(tgl);
-    s1.cell(CellIndex.indexByString('D2')).cellStyle =
-        CellStyle(bold: true, fontSize: 10);
-
-    s1.merge(CellIndex.indexByString('H1'), CellIndex.indexByString('V1'));
-    s1.cell(CellIndex.indexByString('H1')).value =
-        TextCellValue('DENDA PANEN');
-    s1.cell(CellIndex.indexByString('H1')).cellStyle = CellStyle(
-      bold: true,
-      fontSize: 14,
-      horizontalAlign: HorizontalAlign.Center,
-    );
-
-    s1.merge(CellIndex.indexByString('H2'), CellIndex.indexByString('V2'));
-    s1.cell(CellIndex.indexByString('H2')).value =
-        TextCellValue('Mandor/Kerani Panen : $mandorKerani');
-    s1.cell(CellIndex.indexByString('H2')).cellStyle = CellStyle(
-      bold: true,
-      fontSize: 10,
-      horizontalAlign: HorizontalAlign.Center,
-    );
-
-    s1.cell(CellIndex.indexByString('W1')).value =
-        TextCellValue('Standart Administrasi Kebun');
-    s1.cell(CellIndex.indexByString('W1')).cellStyle =
-        CellStyle(fontSize: 9);
-
+    // Sisipkan Logo Kencana Agri di pojok kiri atas (Kolom A, Baris 1)
     try {
       final ByteData logoData =
           await rootBundle.load('assets/images/logo_kencana.png');
@@ -232,16 +256,55 @@ class ExcelService {
           bytes: logoData.buffer.asUint8List(),
           col: 0,
           row: 0,
-          widthPx: 44,
-          heightPx: 34,
+          widthPx: 62,
+          heightPx: 46,
         ),
       );
     } catch (_) {}
 
+    s1.merge(CellIndex.indexByString('B1'), CellIndex.indexByString('C1'));
+    s1.cell(CellIndex.indexByString('B1'))
+      ..value = TextCellValue('Afdeling :')
+      ..cellStyle = CellStyle(
+          bold: true, fontSize: 10, horizontalAlign: HorizontalAlign.Left);
+    s1.merge(CellIndex.indexByString('D1'), CellIndex.indexByString('F1'));
+    s1.cell(CellIndex.indexByString('D1'))
+      ..value = TextCellValue(afd)
+      ..cellStyle = CellStyle(bold: true, fontSize: 10);
+
+    s1.merge(CellIndex.indexByString('B2'), CellIndex.indexByString('C2'));
+    s1.cell(CellIndex.indexByString('B2'))
+      ..value = TextCellValue('Tanggal :')
+      ..cellStyle = CellStyle(
+          bold: true, fontSize: 10, horizontalAlign: HorizontalAlign.Left);
+    s1.merge(CellIndex.indexByString('D2'), CellIndex.indexByString('F2'));
+    s1.cell(CellIndex.indexByString('D2'))
+      ..value = TextCellValue(tgl)
+      ..cellStyle = CellStyle(bold: true, fontSize: 10);
+
+    s1.merge(CellIndex.indexByString('H1'), CellIndex.indexByString('V1'));
+    s1.cell(CellIndex.indexByString('H1'))
+      ..value = TextCellValue('DENDA PANEN')
+      ..cellStyle = CellStyle(
+        bold: true,
+        fontSize: 14,
+        horizontalAlign: HorizontalAlign.Center,
+      );
+
+    s1.merge(CellIndex.indexByString('H2'), CellIndex.indexByString('V2'));
+    s1.cell(CellIndex.indexByString('H2'))
+      ..value = TextCellValue('Mandor/Kerani Panen : $mandorKerani')
+      ..cellStyle = CellStyle(
+        bold: true,
+        fontSize: 10,
+        horizontalAlign: HorizontalAlign.Center,
+      );
+
+    s1.cell(CellIndex.indexByString('W1'))
+      ..value = TextCellValue('Standart Administrasi Kebun')
+      ..cellStyle = CellStyle(fontSize: 9);
+
     // ==================== HEADER TABEL UTAMA (BARIS 4-6) ====================
-    // Kolom: A=No. Urut, B=Nama, C=Hasil Bruto (Jjg),
-    // D-E=BM, F-G=BTP, H-I=BTC, J-K=BPM, L-M=TP, N-O=SP, P-Q=OP, R-S=PS, T-U=BRDT, V-W=ALT,
-    // X=Jumlah (Rp), Y=Blok
     s1.merge(CellIndex.indexByString('A4'), CellIndex.indexByString('A6'));
     s1.cell(CellIndex.indexByString('A4')).value = TextCellValue('No.\nUrut');
 
@@ -375,14 +438,14 @@ class ExcelService {
         cRp.cellStyle = _styleDataCell();
       }
 
-      // Kolom X (index 23): Jumlah (Rp) dengan rumus SUM semua kolom Rp
+      // Kolom X (index 23): Jumlah (Rp)
       final cJml =
           s1.cell(CellIndex.indexByColumnRow(columnIndex: 23, rowIndex: r));
       cJml.value = FormulaCellValue(
           '=E$excelRowNum+G$excelRowNum+I$excelRowNum+K$excelRowNum+M$excelRowNum+O$excelRowNum+Q$excelRowNum+S$excelRowNum+U$excelRowNum+W$excelRowNum');
       cJml.cellStyle = _styleDataCell(bold: true);
 
-      // Kolom Y (index 24): Kode Blok persis di sebelah kanan Jumlah (Rp) sesuai foto
+      // Kolom Y (index 24): Kode Blok di sebelah kanan Jumlah (Rp) sesuai foto
       if (item != null && item.blok.isNotEmpty) {
         final cBlok =
             s1.cell(CellIndex.indexByColumnRow(columnIndex: 24, rowIndex: r));
@@ -392,7 +455,7 @@ class ExcelService {
       }
     }
 
-    // ==================== BARIS JUMLAH (KUNING LEMBUT PERSIS FOTO) ====================
+    // ==================== BARIS JUMLAH (KUNING LEMBUT) ====================
     final int sumRowIdx = startRow + totalBarisForm;
     final int firstDataExcelRow = startRow + 1;
     final int lastDataExcelRow = sumRowIdx;
@@ -457,7 +520,7 @@ class ExcelService {
         ..cellStyle = CellStyle(fontSize: 8);
     }
 
-    // Kotak Tanda Tangan Kanan Bawah (Disetujui / Diperiksa / Dibuat Oleh)
+    // Kotak Tanda Tangan Kanan Bawah
     final int ttdRow = ketStart + 1;
     final ttdBlocks = [
       {
@@ -513,7 +576,7 @@ class ExcelService {
         ..cellStyle = _styleDataCell(align: HorizontalAlign.Center, bold: true);
     }
 
-    s1.setColumnWidth(0, 6);
+    s1.setColumnWidth(0, 7.5);
     s1.setColumnWidth(1, 20);
     s1.setColumnWidth(2, 8);
     for (int col = 3; col <= 22; col++) {
@@ -521,110 +584,151 @@ class ExcelService {
     }
     s1.setColumnWidth(23, 12);
     s1.setColumnWidth(24, 12);
-
-    // ==================== SHEET 2: DOKUMENTASI FOTO TEMUAN (KOMPRESI SEDANG) ====================
-    s2.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('E1'));
+        // ==================== SHEET 2: DOKUMENTASI FOTO TEMUAN (MOBILE CARD VIEW) ====================
+    s2.setRowHeight(0, 28);
+    s2.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('B1'));
     s2.cell(CellIndex.indexByString('A1'))
       ..value = TextCellValue(
-          'DOKUMENTASI FOTO TEMUAN IPD - ${master.namaPt.toUpperCase()} ($afd)')
-      ..cellStyle = _styleSubHeaderHijau();
+          'DOKUMENTASI FOTO TEMUAN IPD\n${master.namaPt.toUpperCase()} ($afd - $tgl)')
+      ..cellStyle = _styleCardHeaderHijau(
+          align: HorizontalAlign.Center, fontSize: 11);
 
-    const headS2 = [
-      'No',
-      'Pemanen & Blok',
-      'Waktu & GPS',
-      'Detail Pelanggaran',
-      'Foto Dokumentasi (Kualitas Sedang)'
-    ];
-    for (int c = 0; c < headS2.length; c++) {
-      s2.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 2))
-        ..value = TextCellValue(headS2[c])
-        ..cellStyle = _styleHeaderForm();
-    }
-
-    int fotoRow = 3;
-    int fotoNo = 1;
+    int cardRow = 2;
+    int cardNo = 1;
     for (final item in items) {
       final rincian = [];
       item.temuan.forEach((k, v) {
-        if (v > 0) rincian.add('$k: $v');
+        if (v > 0) rincian.add('$k ($v)');
       });
       final String ketTemuan =
-          rincian.isEmpty ? 'Ancak Bersih (0 Temuan)' : rincian.join(', ');
+          rincian.isEmpty ? 'Ancak Bersih (0 Temuan)' : rincian.join(' • ');
       final String gpsStr = item.lat != null && item.lng != null
-          ? '${item.tanggal}\nGPS: ${item.lat!.toStringAsFixed(6)}, ${item.lng!.toStringAsFixed(6)}'
-          : item.tanggal;
+          ? '${item.lat!.toStringAsFixed(6)}, ${item.lng!.toStringAsFixed(6)}'
+          : 'GPS Tidak Tercatat';
+
+      // Header Kartu Hijau Tua (Pas Layar HP)
+      s2.setRowHeight(cardRow, 24);
+      s2.merge(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow),
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: cardRow),
+      );
+      s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow))
+        ..value = TextCellValue(
+            '#$cardNo  ${item.pemanen.toUpperCase()}  |  BLOK ${item.blok}')
+        ..cellStyle = _styleCardHeaderHijau(fontSize: 10);
+      cardRow++;
+
+      // Baris Info Waktu, GPS & Temuan
+      s2.setRowHeight(cardRow, 20);
+      s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow))
+        ..value = TextCellValue('Waktu & GPS')
+        ..cellStyle = _styleDataCell(
+            align: HorizontalAlign.Left, bold: true, bg: _hijauMuda);
+      s2.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: cardRow))
+        ..value = TextCellValue('${item.tanggal}  ($gpsStr)')
+        ..cellStyle =
+            _styleDataCell(align: HorizontalAlign.Left, bg: _hijauMuda);
+      cardRow++;
+
+      s2.setRowHeight(cardRow, 22);
+      s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow))
+        ..value = TextCellValue('Temuan IPD')
+        ..cellStyle = _styleDataCell(
+            align: HorizontalAlign.Left, bold: true, bg: _kuningJumlah);
+      s2.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: cardRow))
+        ..value = TextCellValue(ketTemuan)
+        ..cellStyle = _styleDataCell(
+            align: HorizontalAlign.Left, bold: true, bg: _kuningJumlah);
+      cardRow++;
 
       if (item.fotoPaths.isEmpty) {
-        s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: fotoRow))
-          ..value = IntCellValue(fotoNo++)
+        s2.setRowHeight(cardRow, 24);
+        s2.merge(
+          CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow),
+          CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: cardRow),
+        );
+        s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow))
+          ..value = TextCellValue('(Tidak ada foto dokumentasi dilampirkan)')
           ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
-        s2.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: fotoRow))
-          ..value = TextCellValue('${item.pemanen}\nBlok ${item.blok}')
-          ..cellStyle = _styleDataCell(align: HorizontalAlign.Left, bold: true);
-        s2.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: fotoRow))
-          ..value = TextCellValue(gpsStr)
-          ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
-        s2.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: fotoRow))
-          ..value = TextCellValue(ketTemuan)
-          ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
-        s2.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: fotoRow))
-          ..value = TextCellValue('(Tidak ada foto dilampirkan)')
-          ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
-        fotoRow++;
+        cardRow += 2;
       } else {
         for (final path in item.fotoPaths) {
-          s2.setRowHeight(fotoRow, 125);
-          s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: fotoRow))
-            ..value = IntCellValue(fotoNo++)
-            ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
-          s2.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: fotoRow))
-            ..value = TextCellValue('${item.pemanen}\nBlok ${item.blok}')
-            ..cellStyle =
-                _styleDataCell(align: HorizontalAlign.Left, bold: true);
-          s2.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: fotoRow))
-            ..value = TextCellValue(gpsStr)
-            ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
-          s2.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: fotoRow))
-            ..value = TextCellValue(ketTemuan)
-            ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
-          s2.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: fotoRow))
+          s2.setRowHeight(cardRow, 195);
+          s2.merge(
+            CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow),
+            CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: cardRow),
+          );
+          s2.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: cardRow))
               .cellStyle = _styleDataCell(align: HorizontalAlign.Center);
 
           try {
             final f = File(path);
             if (await f.exists()) {
               final rawImg = await f.readAsBytes();
-              final mediumImg = await _kompresFotoSedang(rawImg, targetWidth: 560);
+              final mediumImg =
+                  await _kompresFotoSedang(rawImg, targetWidth: 560);
               embeddedImages.add(
                 _EmbeddedImg(
                   sheetXmlPath: 'xl/worksheets/sheet2.xml',
                   bytes: mediumImg,
-                  col: 4,
-                  row: fotoRow,
-                  widthPx: 165,
-                  heightPx: 150,
+                  col: 0,
+                  row: cardRow,
+                  widthPx: 330,
+                  heightPx: 245,
                 ),
               );
             }
           } catch (_) {}
-          fotoRow++;
+          cardRow++;
         }
+        cardRow++; // Jarak 1 baris kosong antar kartu
       }
+      cardNo++;
     }
 
-    s2.setColumnWidth(0, 6);
-    s2.setColumnWidth(1, 22);
-    s2.setColumnWidth(2, 24);
-    s2.setColumnWidth(3, 28);
-    s2.setColumnWidth(4, 28);
+    s2.setColumnWidth(0, 15);
+    s2.setColumnWidth(1, 34);
 
-    // ==================== SHEET 3: PETA TEMUAN & SCREENSHOT ====================
-    s3.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('F1'));
+    // ==================== SHEET 3: PETA TEMUAN (SS PERSEGI SAMA SISI SEJAJAR TEMUAN) ====================
+    s3.setRowHeight(0, 28);
+    s3.merge(CellIndex.indexByString('A1'), CellIndex.indexByString('E1'));
     s3.cell(CellIndex.indexByString('A1'))
       ..value = TextCellValue(
-          'PETA SEBARAN TEMUAN INSPEKSI PANEN - ${master.namaPt.toUpperCase()} ($afd)')
+          'PETA SEBARAN TEMUAN IPD - ${master.namaPt.toUpperCase()} ($afd | $tgl)')
+      ..cellStyle = _styleCardHeaderHijau(
+          align: HorizontalAlign.Center, fontSize: 11);
+
+    // Header Kolom Sejajar: Kiri = Foto SS Peta Persegi (A3:B3), Kanan = Rekap Temuan Peta (C3:E3)
+    s3.setRowHeight(2, 22);
+    s3.merge(CellIndex.indexByString('A3'), CellIndex.indexByString('B3'));
+    s3.cell(CellIndex.indexByString('A3'))
+      ..value = TextCellValue('SCREENSHOT PETA TEMUAN (1:1)')
       ..cellStyle = _styleSubHeaderHijau();
+
+    s3.merge(CellIndex.indexByString('C3'), CellIndex.indexByString('E3'));
+    s3.cell(CellIndex.indexByString('C3'))
+      ..value = TextCellValue('RINGKASAN & LEGENDA TITIK TEMUAN')
+      ..cellStyle = _styleSubHeaderHijau();
+
+    // Bingkai Foto SS Persegi Sama Sisi di Kiri (A4:B17 -> tinggi total ~320px)
+    const int mapStartRow = 3; // Index 0-based -> Excel baris 4
+    const int mapRowSpan = 14;
+    for (int r = mapStartRow; r < mapStartRow + mapRowSpan; r++) {
+      s3.setRowHeight(r, 23);
+    }
+
+    s3.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: mapStartRow),
+      CellIndex.indexByColumnRow(
+          columnIndex: 1, rowIndex: mapStartRow + mapRowSpan - 1),
+    );
+    for (int r = mapStartRow; r < mapStartRow + mapRowSpan; r++) {
+      for (int c = 0; c <= 1; c++) {
+        s3
+            .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r))
+            .cellStyle = _styleDataCell(align: HorizontalAlign.Center);
+      }
+    }
 
     bool adaGambarPeta = false;
     if (mapScreenshotPath != null && mapScreenshotPath.isNotEmpty) {
@@ -632,15 +736,16 @@ class ExcelService {
         final mf = File(mapScreenshotPath);
         if (await mf.exists()) {
           final rawMap = await mf.readAsBytes();
-          final mediumMap = await _kompresFotoSedang(rawMap, targetWidth: 720);
+          final squareMap =
+              await _buatPersegiSamaSisi(rawMap, sizePx: 640);
           embeddedImages.add(
             _EmbeddedImg(
               sheetXmlPath: 'xl/worksheets/sheet3.xml',
-              bytes: mediumMap,
+              bytes: squareMap,
               col: 0,
-              row: 2,
-              widthPx: 540,
-              heightPx: 360,
+              row: mapStartRow,
+              widthPx: 315,
+              heightPx: 315,
             ),
           );
           adaGambarPeta = true;
@@ -649,61 +754,106 @@ class ExcelService {
     }
 
     if (!adaGambarPeta) {
-      s3.cell(CellIndex.indexByString('A3'))
-        ..value = TextCellValue(
-            'Catatan: Tekan tombol SS MAP di tab Peta sebelum Export Excel untuk melampirkan gambar peta.')
-        ..cellStyle = CellStyle(italic: true, fontSize: 10);
+      s3.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: mapStartRow))
+          .value = TextCellValue('Belum ada SS Peta.\nTekan SS MAP di tab Peta.');
     }
 
-    const int tabelMapRow = 23;
-    const headS3 = [
-      'No',
-      'Pemanen',
-      'Blok',
-      'Latitude',
-      'Longitude',
-      'Temuan Utama'
+    // Panel Sejajar di Sebelah Kanan Peta (Kolom C, D, E baris 4 s/d 17)
+    final legendRows = [
+      ['MERAH', 'Buah Tinggal (BTP/BTC) & Mentah (BM/BPM)'],
+      ['KUNING', 'Berondolan Tinggal (BRDT)'],
+      ['UNGU', 'Pelepah Sengkleh (PS) & Tdk Potong 2 (SP)'],
+      ['BIRU', 'Posisi GPS & Jalur Trek Inspeksi'],
     ];
-    for (int c = 0; c < headS3.length; c++) {
-      s3.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: tabelMapRow))
-        ..value = TextCellValue(headS3[c])
-        ..cellStyle = _styleHeaderForm();
+
+    for (int i = 0; i < legendRows.length; i++) {
+      final int r = mapStartRow + i;
+      s3.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: r))
+        ..value = TextCellValue(legendRows[i][0])
+        ..cellStyle = _styleDataCell(
+            align: HorizontalAlign.Center, bold: true, bg: _kuningJumlah);
+      s3.merge(
+        CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: r),
+        CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: r),
+      );
+      s3.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: r))
+        ..value = TextCellValue(legendRows[i][1])
+        ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
+      s3.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: r))
+          .cellStyle = _styleDataCell(align: HorizontalAlign.Left);
     }
 
-    for (int i = 0; i < items.length; i++) {
-      final it = items[i];
-      final int r = tabelMapRow + 1 + i;
-      final ket = [];
-      it.temuan.forEach((k, v) {
-        if (v > 0) ket.add('$k($v)');
-      });
+    // Header Daftar Titik Sejajar di Kanan Peta (Baris 8)
+    const int sideListHeaderRow = mapStartRow + 4;
+    s3.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: sideListHeaderRow))
+      ..value = TextCellValue('Blok')
+      ..cellStyle = _styleHeaderForm();
+    s3.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: sideListHeaderRow))
+      ..value = TextCellValue('Pemanen')
+      ..cellStyle = _styleHeaderForm();
+    s3.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: sideListHeaderRow))
+      ..value = TextCellValue('Temuan & GPS')
+      ..cellStyle = _styleHeaderForm();
 
-      s3.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r))
-        ..value = IntCellValue(i + 1)
-        ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
-      s3.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: r))
-        ..value = TextCellValue(it.pemanen)
-        ..cellStyle = _styleDataCell(align: HorizontalAlign.Left, bold: true);
+    // Isi hingga 9 temuan sejajar persis di samping persegi peta
+    for (int idx = 0; idx < 9; idx++) {
+      final int r = sideListHeaderRow + 1 + idx;
+      final InspeksiItem? it = idx < items.length ? items[idx] : null;
+      final ket = [];
+      if (it != null) {
+        it.temuan.forEach((k, v) {
+          if (v > 0) ket.add('$k($v)');
+        });
+      }
+      final String gpsShort = (it != null && it.lat != null && it.lng != null)
+          ? '${it.lat!.toStringAsFixed(4)},${it.lng!.toStringAsFixed(4)}'
+          : '';
+
       s3.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: r))
-        ..value = TextCellValue(it.blok)
-        ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
+        ..value = TextCellValue(it != null ? it.blok : '')
+        ..cellStyle = _styleDataCell(align: HorizontalAlign.Center, bold: true);
       s3.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: r))
-        ..value = TextCellValue(it.lat?.toStringAsFixed(6) ?? '-')
-        ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
+        ..value = TextCellValue(it != null ? it.pemanen : '')
+        ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
       s3.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: r))
-        ..value = TextCellValue(it.lng?.toStringAsFixed(6) ?? '-')
-        ..cellStyle = _styleDataCell(align: HorizontalAlign.Center);
-      s3.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: r))
-        ..value = TextCellValue(ket.isEmpty ? 'Bersih' : ket.join(', '))
+        ..value = TextCellValue(it == null
+            ? ''
+            : '${ket.isEmpty ? 'Bersih' : ket.join(',')} [$gpsShort]')
         ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
     }
 
-    s3.setColumnWidth(0, 6);
-    s3.setColumnWidth(1, 22);
+    // Jika temuan lebih dari 9, lanjutkan rapi di bawah persegi peta
+    if (items.length > 9) {
+      int extraRow = mapStartRow + mapRowSpan + 1;
+      for (int idx = 9; idx < items.length; idx++) {
+        final it = items[idx];
+        final ket = [];
+        it.temuan.forEach((k, v) {
+          if (v > 0) ket.add('$k($v)');
+        });
+        s3.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: extraRow))
+          ..value = TextCellValue(it.blok)
+          ..cellStyle = _styleDataCell(align: HorizontalAlign.Center, bold: true);
+        s3.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: extraRow))
+          ..value = TextCellValue(it.pemanen)
+          ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
+        s3.merge(
+          CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: extraRow),
+          CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: extraRow),
+        );
+        s3.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: extraRow))
+          ..value = TextCellValue(
+              '${ket.isEmpty ? 'Bersih' : ket.join(', ')} (${it.lat?.toStringAsFixed(5) ?? '-'}, ${it.lng?.toStringAsFixed(5) ?? '-'})')
+          ..cellStyle = _styleDataCell(align: HorizontalAlign.Left);
+        extraRow++;
+      }
+    }
+
+    s3.setColumnWidth(0, 14);
+    s3.setColumnWidth(1, 30);
     s3.setColumnWidth(2, 10);
-    s3.setColumnWidth(3, 15);
-    s3.setColumnWidth(4, 15);
-    s3.setColumnWidth(5, 28);
+    s3.setColumnWidth(3, 18);
+    s3.setColumnWidth(4, 26);
 
     // ==================== ENCODE & INJEKSI GAMBAR KE .XLSX ====================
     final rawBytes = excel.encode();
@@ -811,7 +961,7 @@ class ExcelService {
           var xml = utf8.decode(data);
           if (!xml.contains('Extension="png"')) {
             xml = xml.replaceFirst('</Types>',
-                 '<Default Extension="png" ContentType="image/png"/></Types>');
+                '<Default Extension="png" ContentType="image/png"/></Types>');
           }
           for (final dIdx in sheetToDrawing.values) {
             final overrideTag =
