@@ -1,13 +1,32 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/ipd_models.dart';
 
+class _EmbeddedImg {
+  final String sheetXmlPath;
+  final Uint8List bytes;
+  final int col;
+  final int row;
+  final int widthPx;
+  final int heightPx;
+
+  _EmbeddedImg({
+    required this.sheetXmlPath,
+    required this.bytes,
+    required this.col,
+    required this.row,
+    required this.widthPx,
+    required this.heightPx,
+  });
+}
+
 class ExcelService {
-  // Palet Warna Tema Kuning-Hijau (Dominasi Hijau Kencana Agri)
   static final ExcelColor _hijauTua = ExcelColor.fromHexString('#FF0E4D1B');
   static final ExcelColor _hijauSedang = ExcelColor.fromHexString('#FF1B6B2B');
   static final ExcelColor _hijauMuda = ExcelColor.fromHexString('#FFE8F5E9');
@@ -103,7 +122,7 @@ class ExcelService {
   }
 
   static int _ambilQtyKriteria(
-      InspeksiItem item, String kodeTarget, List<String> aliasNama) {
+      InspeksiItem item, String kodeTarget, List aliasNama) {
     if (item.temuan.containsKey(kodeTarget)) {
       return item.temuan[kodeTarget] ?? 0;
     }
@@ -112,7 +131,7 @@ class ExcelService {
       final kUpper = entry.key.toUpperCase();
       if (kUpper == upperTarget) return entry.value;
       for (final alias in aliasNama) {
-        if (kUpper.contains(alias.toUpperCase())) {
+        if (kUpper.contains(alias.toString().toUpperCase())) {
           return entry.value;
         }
       }
@@ -135,6 +154,8 @@ class ExcelService {
     final Sheet s1 = excel[sheet1Name];
     final Sheet s2 = excel[sheet2Name];
     final Sheet s3 = excel[sheet3Name];
+
+    final embeddedImages = <_EmbeddedImg>[];
 
     final String afd =
         items.isNotEmpty ? items.first.afdeling : master.afdeling;
@@ -184,22 +205,22 @@ class ExcelService {
     s1.cell(CellIndex.indexByString('X1')).cellStyle =
         CellStyle(fontSize: 8, italic: true);
 
-    // Sisipkan Logo Kencana Agri di Kiri Atas jika tersedia
     try {
       final ByteData logoData =
           await rootBundle.load('assets/images/logo_kencana.png');
-      final Uint8List logoBytes = logoData.buffer.asUint8List();
-      s1.insertImage(
-        logoBytes,
-        CellIndex.indexByString('B1'),
-        width: 48,
-        height: 36,
+      embeddedImages.add(
+        _EmbeddedImg(
+          sheetXmlPath: 'xl/worksheets/sheet1.xml',
+          bytes: logoData.buffer.asUint8List(),
+          col: 1,
+          row: 0,
+          widthPx: 48,
+          heightPx: 36,
+        ),
       );
     } catch (_) {}
 
     // ==================== HEADER TABEL UTAMA (BARIS 4-6) ====================
-    // Kolom: A=No Urut, B=Nama, C=Hasil Bruto (Jjg),
-    // D-E=BM, F-G=BTP, H-I=BTC, J-K=BPM, L-M=TP, N-O=SP, P-Q=OP, R-S=PS, T-U=BRDT, V-W=ALT, X=Jumlah (Rp)
     s1.merge(CellIndex.indexByString('A4'), CellIndex.indexByString('A6'));
     s1.cell(CellIndex.indexByString('A4')).value = TextCellValue('No.\nUrut');
 
@@ -227,7 +248,7 @@ class ExcelService {
       }
     }
 
-    final List> kolomDenda = [
+    final kolomDenda = [
       {'kode': 'BM', 'sat': 'Jjg', 'tarif': 10000, 'col': 3},
       {'kode': 'BTP', 'sat': 'Jjg', 'tarif': 10000, 'col': 5},
       {'kode': 'BTC', 'sat': 'Jjg', 'tarif': 10000, 'col': 7},
@@ -268,11 +289,11 @@ class ExcelService {
       cTarif.value = IntCellValue(tarif);
       cTarif.cellStyle = _styleTarifKuning();
     }
-        // ==================== ISI DATA 25 BARIS PEMANEN (BARIS 7 - 31) ====================
+       // ==================== ISI DATA 25 BARIS PEMANEN (BARIS 7 - 31) ====================
     final int totalBarisForm = items.length > 25 ? items.length : 25;
-    const int startRow = 6; // Index 0-based -> baris Excel 7
+    const int startRow = 6;
 
-    final Map<String, List<String>> aliasMap = {
+    final aliasMap = {
       'BM': ['MENTAH', 'BUAH MENTAH'],
       'BTP': ['POKOK', 'TINGGAL DI POKOK'],
       'BTC': ['GAWANGAN', 'PIRINGAN', 'TINGGAL DI GAWANGAN'],
@@ -291,7 +312,8 @@ class ExcelService {
       final bool zebra = i % 2 == 1;
       final InspeksiItem? item = i < items.length ? items[i] : null;
 
-      final cNo = s1.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r));
+      final cNo =
+          s1.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r));
       cNo.value = IntCellValue(i + 1);
       cNo.cellStyle =
           _styleDataCell(zebra: zebra, align: HorizontalAlign.Center);
@@ -300,8 +322,8 @@ class ExcelService {
           s1.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: r));
       cNama.value = TextCellValue(
           item != null ? '${item.pemanen} (${item.blok})' : '');
-      cNama.cellStyle =
-          _styleDataCell(zebra: zebra, align: HorizontalAlign.Left, bold: item != null);
+      cNama.cellStyle = _styleDataCell(
+          zebra: zebra, align: HorizontalAlign.Left, bold: item != null);
 
       final cBruto =
           s1.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: r));
@@ -334,7 +356,6 @@ class ExcelService {
         cRp.cellStyle = _styleDataCell(zebra: zebra);
       }
 
-      // Kolom X (index 23): Jumlah (Rp) dengan rumus SUM semua kolom Rp baris tersebut
       final cJml =
           s1.cell(CellIndex.indexByColumnRow(columnIndex: 23, rowIndex: r));
       cJml.value = FormulaCellValue(
@@ -358,15 +379,15 @@ class ExcelService {
         .cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: sumRowIdx))
         .cellStyle = _styleTotalKuningHijau(align: HorizontalAlign.Center);
 
-    const List<String> colLetters = [
+    const colLetters = [
       'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
       'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X'
     ];
 
     for (int col = 2; col <= 23; col++) {
       final letter = colLetters[col];
-      final cell = s1
-          .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: sumRowIdx));
+      final cell = s1.cell(
+          CellIndex.indexByColumnRow(columnIndex: col, rowIndex: sumRowIdx));
       cell.value = FormulaCellValue(
           '=SUM($letter$firstDataExcelRow:$letter$lastDataExcelRow)');
       cell.cellStyle = _styleTotalKuningHijau();
@@ -378,7 +399,7 @@ class ExcelService {
       ..value = TextCellValue('Keterangan :')
       ..cellStyle = CellStyle(bold: true, fontSize: 9, fontColorHex: _hijauTua);
 
-    final List<List<String>> daftarKet = [
+    final daftarKet = [
       ['BM', 'Memotong Buah Mentah'],
       ['BTP', 'Buah Tinggal di Pokok'],
       ['BTC', 'Buah Tinggal di Gawangan / Piringan'],
@@ -401,9 +422,8 @@ class ExcelService {
         ..cellStyle = CellStyle(fontSize: 8);
     }
 
-    // Kotak Tanda Tangan di Kanan Bawah (Disetujui / Diperiksa / Dibuat Oleh)
     final int ttdRow = ketStart + 1;
-    final List> ttdBlocks = [
+    final ttdBlocks = [
       {
         'start': 15,
         'end': 17,
@@ -472,7 +492,7 @@ class ExcelService {
           'DOKUMENTASI FOTO TEMUAN IPD - ${master.namaPt.toUpperCase()} ($afd)')
       ..cellStyle = _styleHeaderHijau(fontSize: 12);
 
-    final List<String> headS2 = [
+    const headS2 = [
       'No',
       'Pemanen & Blok',
       'Waktu & GPS',
@@ -488,7 +508,7 @@ class ExcelService {
     int fotoRow = 3;
     int fotoNo = 1;
     for (final item in items) {
-      final List<String> rincian = [];
+      final rincian = [];
       item.temuan.forEach((k, v) {
         if (v > 0) rincian.add('$k: $v');
       });
@@ -538,11 +558,15 @@ class ExcelService {
             final f = File(path);
             if (await f.exists()) {
               final imgBytes = await f.readAsBytes();
-              s2.insertImage(
-                imgBytes,
-                CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: fotoRow),
-                width: 170,
-                height: 155,
+              embeddedImages.add(
+                _EmbeddedImg(
+                  sheetXmlPath: 'xl/worksheets/sheet2.xml',
+                  bytes: imgBytes,
+                  col: 4,
+                  row: fotoRow,
+                  widthPx: 170,
+                  heightPx: 155,
+                ),
               );
             }
           } catch (_) {}
@@ -570,11 +594,15 @@ class ExcelService {
         final mf = File(mapScreenshotPath);
         if (await mf.exists()) {
           final mapBytes = await mf.readAsBytes();
-          s3.insertImage(
-            mapBytes,
-            CellIndex.indexByString('A3'),
-            width: 560,
-            height: 360,
+          embeddedImages.add(
+            _EmbeddedImg(
+              sheetXmlPath: 'xl/worksheets/sheet3.xml',
+              bytes: mapBytes,
+              col: 0,
+              row: 2,
+              widthPx: 560,
+              heightPx: 360,
+            ),
           );
           adaGambarPeta = true;
         }
@@ -584,12 +612,12 @@ class ExcelService {
     if (!adaGambarPeta) {
       s3.cell(CellIndex.indexByString('A3'))
         ..value = TextCellValue(
-            'Catatan: Buka tab Peta PDF sebelum export agar tangkapan layar peta otomatis terlampir.')
+            'Catatan: Peta temuan akan terlampir otomatis setelah plotting GPS tercatat.')
         ..cellStyle = CellStyle(italic: true, fontSize: 10);
     }
 
     const int tabelMapRow = 23;
-    final List<String> headS3 = [
+    const headS3 = [
       'No',
       'Pemanen',
       'Blok',
@@ -606,7 +634,7 @@ class ExcelService {
     for (int i = 0; i < items.length; i++) {
       final it = items[i];
       final int r = tabelMapRow + 1 + i;
-      final List<String> ket = [];
+      final ket = [];
       it.temuan.forEach((k, v) {
         if (v > 0) ket.add('$k($v)');
       });
@@ -638,18 +666,168 @@ class ExcelService {
     s3.setColumnWidth(4, 15);
     s3.setColumnWidth(5, 28);
 
-    // ==================== SIMPAN & BAGIKAN FILE .XLSX ====================
-    final dir = await getApplicationDocumentsDirectory();
-    final safeAfd = afd.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final filePath = '${dir.path}/DENDA_PANEN_${safeAfd}_$tgl.xlsx';
-    final fileBytes = excel.encode();
-    if (fileBytes != null) {
+    // ==================== ENCODE & INJEKSI GAMBAR KE .XLSX ====================
+    final rawBytes = excel.encode();
+    if (rawBytes != null) {
+      final finalBytes = _injectImagesIntoXlsx(
+        Uint8List.fromList(rawBytes),
+        embeddedImages,
+      );
+      final dir = await getApplicationDocumentsDirectory();
+      final safeAfd = afd.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final filePath = '${dir.path}/DENDA_PANEN_${safeAfd}_$tgl.xlsx';
       final outFile = File(filePath);
-      await outFile.writeAsBytes(fileBytes, flush: true);
+      await outFile.writeAsBytes(finalBytes, flush: true);
       await Share.shareXFiles(
         [XFile(outFile.path)],
         text: 'Rekap Denda Panen, Foto & Peta Temuan IPD ($afd - $tgl)',
       );
     }
+  }
+
+  static Uint8List _injectImagesIntoXlsx(
+      Uint8List xlsxBytes, List<_EmbeddedImg> images) {
+    if (images.isEmpty) return xlsxBytes;
+    try {
+      final archive = ZipDecoder().decodeBytes(xlsxBytes);
+      final newArchive = Archive();
+
+      final grouped = <String, List<_EmbeddedImg>>{};
+      for (final img in images) {
+        grouped.putIfAbsent(img.sheetXmlPath, () => []).add(img);
+      }
+
+      int globalMediaIdx = 1;
+      int drawingIdx = 1;
+      final sheetToDrawing = <String, int>{};
+
+      for (final entry in grouped.entries) {
+        final sheetPath = entry.key;
+        final sheetImgs = entry.value;
+        final dIdx = drawingIdx++;
+        sheetToDrawing[sheetPath] = dIdx;
+
+        final relsBuf = StringBuffer()
+          ..writeln('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+          ..writeln(
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">');
+
+        final drawBuf = StringBuffer()
+          ..writeln('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+          ..writeln(
+              '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">');
+
+        for (int i = 0; i < sheetImgs.length; i++) {
+          final img = sheetImgs[i];
+          final mIdx = globalMediaIdx++;
+          final rId = 'rId${i + 1}';
+          final mediaName = 'image$mIdx.png';
+
+          newArchive.addFile(
+              ArchiveFile('xl/media/$mediaName', img.bytes.length, img.bytes));
+
+          relsBuf.writeln(
+              '<Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/$mediaName"/>');
+
+          final cx = img.widthPx * 9525;
+          final cy = img.heightPx * 9525;
+
+          drawBuf
+            ..writeln('<xdr:oneCellAnchor>')
+            ..writeln(
+                '<xdr:from><xdr:col>${img.col}</xdr:col><xdr:colOff>19050</xdr:colOff><xdr:row>${img.row}</xdr:row><xdr:rowOff>19050</xdr:rowOff></xdr:from>')
+            ..writeln('<xdr:ext cx="$cx" cy="$cy"/>')
+            ..writeln('<xdr:pic>')
+            ..writeln(
+                '<xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Picture ${i + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>')
+            ..writeln(
+                '<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="$rId"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>')
+            ..writeln(
+                '<xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>')
+            ..writeln('</xdr:pic>')
+            ..writeln('<xdr:clientData/>')
+            ..writeln('</xdr:oneCellAnchor>');
+        }
+
+        relsBuf.writeln('</Relationships>');
+        drawBuf.writeln('</xdr:wsDr>');
+
+        final relsBytes = utf8.encode(relsBuf.toString());
+        final drawBytes = utf8.encode(drawBuf.toString());
+
+        newArchive.addFile(ArchiveFile(
+            'xl/drawings/drawing$dIdx.xml', drawBytes.length, drawBytes));
+        newArchive.addFile(ArchiveFile(
+            'xl/drawings/_rels/drawing$dIdx.xml.rels',
+            relsBytes.length,
+            relsBytes));
+      }
+
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final name = file.name;
+        final data = file.content as List<int>;
+
+        if (name == '[Content_Types].xml') {
+          var xml = utf8.decode(data);
+          if (!xml.contains('Extension="png"')) {
+            xml = xml.replaceFirst('</Types>',
+                '<Default Extension="png" ContentType="image/png"/></Types>');
+          }
+          for (final dIdx in sheetToDrawing.values) {
+            final overrideTag =
+                '<Override PartName="/xl/drawings/drawing$dIdx.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>';
+            if (!xml.contains('/xl/drawings/drawing$dIdx.xml')) {
+              xml = xml.replaceFirst('</Types>', '$overrideTag</Types>');
+            }
+          }
+          final out = utf8.encode(xml);
+          newArchive.addFile(ArchiveFile(name, out.length, out));
+        } else if (sheetToDrawing.containsKey(name)) {
+          final dIdx = sheetToDrawing[name]!;
+          var xml = utf8.decode(data);
+          if (!xml.contains('xmlns:r=')) {
+            xml = xml.replaceFirst('<worksheet ',
+                '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ');
+              }
+          if (!xml.contains('<drawing ')) {
+            xml = xml.replaceFirst(
+                '</worksheet>', '<drawing r:id="rIdDrawing1"/></worksheet>');
+          }
+          final out = utf8.encode(xml);
+          newArchive.addFile(ArchiveFile(name, out.length, out));
+
+          final sheetFileName = name.split('/').last;
+          final sheetRelPath = 'xl/worksheets/_rels/$sheetFileName.rels';
+          final existingRel = archive.findFile(sheetRelPath);
+          final relEntry =
+              '<Relationship Id="rIdDrawing1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing$dIdx.xml"/>';
+          if (existingRel != null) {
+            var relXml = utf8.decode(existingRel.content as List<int>);
+            if (!relXml.contains('rIdDrawing1')) {
+              relXml = relXml.replaceFirst(
+                  '</Relationships>', '$relEntry</Relationships>');
+            }
+            final relOut = utf8.encode(relXml);
+            newArchive.addFile(ArchiveFile(sheetRelPath, relOut.length, relOut));
+          } else {
+            final relXml =
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$relEntry</Relationships>';
+            final relOut = utf8.encode(relXml);
+            newArchive.addFile(ArchiveFile(sheetRelPath, relOut.length, relOut));
+          }
+        } else if (name.startsWith('xl/worksheets/_rels/') &&
+            sheetToDrawing.keys
+                .any((s) => name.endsWith('${s.split('/').last}.rels'))) {
+          continue;
+        } else {
+          newArchive.addFile(ArchiveFile(name, data.length, data));
+        }
+      }
+
+      final encoded = ZipEncoder().encode(newArchive);
+      if (encoded != null) return Uint8List.fromList(encoded);
+    } catch (_) {}
+    return xlsxBytes;
   }
 }
